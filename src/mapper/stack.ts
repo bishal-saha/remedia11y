@@ -163,7 +163,8 @@ export class Symbolicator {
   async #load(chunkUrl: string): Promise<SourceMap | null> {
     const code = await this.#read(chunkUrl);
     if (code === null) return null;
-    // JavaScript: //# sourceMappingURL=x   CSS: /*# sourceMappingURL=x */
+    // The map comment: "//#" form in JavaScript, "/*# … */" form in CSS. (Not written out
+    // literally here: tools would read it as this file's own source map.)
     const comment = /(?:\/\/|\/\*)[#@] sourceMappingURL=([^\s*]+)\s*(?:\*\/)?$/.exec(
       code.trimEnd(),
     )?.[1];
