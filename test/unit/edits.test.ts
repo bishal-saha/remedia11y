@@ -40,10 +40,40 @@ describe("unifiedDiff", () => {
         " f",
         " g",
         " h",
+        "\\ No newline at end of file",
         "",
       ].join("\n"),
     );
     expect(unifiedDiff("x.html", before, before)).toBe("");
+  });
+
+  it("writes patches that git apply accepts and that give exactly the new text", () => {
+    const repo = mkdtempSync(join(tmpdir(), "r11y-diff-"));
+    execFileSync("git", ["init", "-q"], { cwd: repo });
+    const lines = (n: number) => Array.from({ length: n }, (_, i) => `line ${i + 1}`).join("\n");
+    const cases: [string, string][] = [
+      [
+        ".promo { color: #999; }\n.buy { color: red; }\n",
+        ".promo { color: #767676; }\n.buy { color: red; }\n",
+      ],
+      [`${lines(20)}\n`, `${lines(20).replace("line 10", "line ten")}\n`],
+      [lines(20), lines(20).replace("line 20", "last")],
+      [`${lines(5)}\n`, lines(5)],
+      [lines(5), `${lines(5)}\n`],
+      ["", "new file\n"],
+      ["old\n", ""],
+      [`${lines(8)}\n`, `inserted\n${lines(8)}\n`],
+      [`${lines(8)}\n`, `${lines(8)}\nappended\nand more\n`],
+      [`${lines(12)}\n`, `${lines(12).replace("line 3\nline 4\n", "")}\n`],
+      ["<html>\n<body>\n", '<html lang="en">\n<body>\n'],
+    ];
+    for (const [i, [before, after]] of cases.entries()) {
+      const file = `f${i}.txt`;
+      writeFileSync(join(repo, file), before);
+      writeFileSync(join(repo, "p.patch"), unifiedDiff(file, before, after));
+      execFileSync("git", ["apply", "p.patch"], { cwd: repo, stdio: "pipe" });
+      expect(readFileSync(join(repo, file), "utf8"), `case ${i}`).toBe(after);
+    }
   });
 });
 

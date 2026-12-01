@@ -36,31 +36,59 @@ export function applyEdits(text: string, edits: readonly Omit<TextEdit, "file">[
   return out + text.slice(at);
 }
 
-/** A unified diff with one hunk around the changed lines (3 lines of context). */
+/** A file's lines, and whether the last one ends without a newline. */
+function linesOf(text: string): { lines: string[]; noEol: boolean } {
+  if (text === "") return { lines: [], noEol: false };
+  const noEol = !text.endsWith("\n");
+  return { lines: (noEol ? text : text.slice(0, -1)).split("\n"), noEol };
+}
+
+const NO_EOL = "\\ No newline at end of file";
+
+/**
+ * A unified diff with one hunk around the changed lines (3 lines of context), in the form
+ * `git apply` and `patch` accept: lines counted without the empty string after the last newline,
+ * "\ No newline at end of file" where needed, and an empty side numbered from the line before it.
+ */
 export function unifiedDiff(file: string, before: string, after: string): string {
   if (before === after) return "";
-  const a = before.split("\n");
-  const b = after.split("\n");
+  const A = linesOf(before);
+  const B = linesOf(after);
+  const a = A.lines;
+  const b = B.lines;
+  // A last line without a newline is a different line from the same text with one.
+  const key = (lines: string[], noEol: boolean, i: number) =>
+    noEol && i === lines.length - 1 ? `${lines[i]}\u0000` : lines[i];
+  const same = (i: number, j: number) => key(a, A.noEol, i) === key(b, B.noEol, j);
   let first = 0;
-  while (first < a.length && first < b.length && a[first] === b[first]) first++;
+  while (first < a.length && first < b.length && same(first, first)) first++;
   let endA = a.length - 1;
   let endB = b.length - 1;
-  while (endA >= first && endB >= first && a[endA] === b[endB]) {
+  while (endA >= first && endB >= first && same(endA, endB)) {
     endA--;
     endB--;
   }
   const from = Math.max(0, first - 3);
   const toA = Math.min(a.length - 1, endA + 3);
   const toB = Math.min(b.length - 1, endB + 3);
+  const countA = toA - from + 1;
+  const countB = toB - from + 1;
+  const start = (count: number) => (count === 0 ? from : from + 1);
   const lines = [
     `--- a/${file}`,
     `+++ b/${file}`,
-    `@@ -${from + 1},${toA - from + 1} +${from + 1},${toB - from + 1} @@`,
+    `@@ -${start(countA)},${countA} +${start(countB)},${countB} @@`,
   ];
-  for (let i = from; i < first; i++) lines.push(` ${a[i]}`);
-  for (let i = first; i <= endA; i++) lines.push(`-${a[i]}`);
-  for (let i = first; i <= endB; i++) lines.push(`+${b[i]}`);
-  for (let i = endA + 1; i <= toA; i++) lines.push(` ${a[i]}`);
+  const push = (prefix: string, text: string, last: boolean) => {
+    lines.push(`${prefix}${text}`);
+    if (last) lines.push(NO_EOL);
+  };
+  const lastA = (i: number) => A.noEol && i === a.length - 1;
+  const lastB = (i: number) => B.noEol && i === b.length - 1;
+  for (let i = from; i < first; i++) push(" ", a[i] as string, false);
+  for (let i = first; i <= endA; i++) push("-", a[i] as string, lastA(i));
+  for (let i = first; i <= endB; i++) push("+", b[i] as string, lastB(i));
+  for (let i = endA + 1; i <= toA; i++) push(" ", a[i] as string, lastA(i));
   return `${lines.join("\n")}\n`;
 }
 
