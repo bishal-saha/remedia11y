@@ -1,0 +1,303 @@
+/**
+ * The issue register: a SQLite file that remembers every issue across scans, so a team can see
+ * what is new, what is still open and what has gone. Built on node:sqlite (no native module).
+ *
+ * Lifecycle: new → open; not found again → gone; found again after gone → reopened.
+ * An issue is only marked gone when every page + state where it was last seen was scanned again
+ * successfully in this scan. A page that failed, a limit that was hit or a state that was not
+ * opened can therefore never make an issue look fixed.
+ */
+import { DatabaseSync } from "node:sqlite";
+import type { ScanResult } from "./crawl/crawler.ts";
+import type { Issue } from "./group.ts";
+import type { Impact, WcagInfo } from "./model.ts";
+
+export type IssueStatus = "open" | "gone" | "reopened";
+
+export interface IssueRow {
+  fingerprint: string;
+  site: string;
+  ruleId: string;
+  impact: Impact | null;
+  wcag: WcagInfo;
+  help: string;
+  helpUrl: string;
+  status: IssueStatus;
+  firstSeenScan: number;
+  lastSeenScan: number;
+  /** Occurrences and distinct pages in the scan where the issue was last seen. */
+  occurrences: number;
+  pages: number;
+  examplePage: string;
+  exampleTarget: string;
+}
+
+export interface ScanSummary {
+  scanId: number;
+  newIssues: number;
+  reopened: number;
+  stillOpen: number;
+  gone: number;
+}
+
+const SCHEMA_VERSION = 1;
+
+const SCHEMA = `
+CREATE TABLE scans (
+  id INTEGER PRIMARY KEY,
+  site TEXT NOT NULL,
+  start_url TEXT NOT NULL,
+  started_at TEXT NOT NULL,
+  finished_at TEXT NOT NULL,
+  complete INTEGER NOT NULL,
+  pages INTEGER NOT NULL,
+  findings INTEGER NOT NULL
+);
+CREATE TABLE scanned_states (
+  scan_id INTEGER NOT NULL REFERENCES scans(id),
+  page_url TEXT NOT NULL,
+  state TEXT NOT NULL,
+  PRIMARY KEY (scan_id, page_url, state)
+);
+CREATE TABLE issues (
+  id INTEGER PRIMARY KEY,
+  fingerprint TEXT NOT NULL,
+  site TEXT NOT NULL,
+  rule_id TEXT NOT NULL,
+  impact TEXT,
+  wcag TEXT NOT NULL,
+  help TEXT NOT NULL,
+  help_url TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('open', 'gone', 'reopened')),
+  first_seen_scan INTEGER NOT NULL REFERENCES scans(id),
+  last_seen_scan INTEGER NOT NULL REFERENCES scans(id),
+  UNIQUE (site, fingerprint)
+);
+CREATE TABLE occurrences (
+  id INTEGER PRIMARY KEY,
+  scan_id INTEGER NOT NULL REFERENCES scans(id),
+  issue_id INTEGER NOT NULL REFERENCES issues(id),
+  page_url TEXT NOT NULL,
+  state TEXT NOT NULL,
+  target TEXT NOT NULL,
+  ancestry TEXT NOT NULL,
+  html TEXT NOT NULL,
+  summary TEXT NOT NULL
+);
+CREATE INDEX occurrences_by_issue ON occurrences (issue_id, scan_id);
+`;
+
+export class Register {
+  readonly #db: DatabaseSync;
+
+  /** path ":memory:" gives a throwaway register (tests). */
+  constructor(path: string) {
+    this.#db = new DatabaseSync(path);
+    this.#db.exec("PRAGMA foreign_keys = ON");
+    this.#migrate();
+  }
+
+  close(): void {
+    this.#db.close();
+  }
+
+  #migrate(): void {
+    const { user_version: version } = this.#db.prepare("PRAGMA user_version").get() as {
+      user_version: number;
+    };
+    if (version === SCHEMA_VERSION) return;
+    if (version !== 0) {
+      throw new Error(
+        `register schema version ${version} is newer than this remedia11y (${SCHEMA_VERSION})`,
+      );
+    }
+    this.#db.exec(`BEGIN; ${SCHEMA} PRAGMA user_version = ${SCHEMA_VERSION}; COMMIT;`);
+  }
+
+  /** Store one scan and its grouped issues, and move every issue through the lifecycle. */
+  recordScan(result: ScanResult, issues: readonly Issue[]): ScanSummary {
+    const db = this.#db;
+    const site = new URL(result.startUrl).origin;
+    db.exec("BEGIN");
+    try {
+      const scan = db
+        .prepare(
+          `INSERT INTO scans (site, start_url, started_at, finished_at, complete, pages, findings)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          site,
+          result.startUrl,
+          result.startedAt,
+          result.finishedAt,
+          result.complete ? 1 : 0,
+          result.pages.length,
+          result.findings.length,
+        );
+      const scanId = Number(scan.lastInsertRowid);
+
+      const addState = db.prepare("INSERT OR IGNORE INTO scanned_states VALUES (?, ?, ?)");
+      for (const page of result.pages) {
+        if (page.status !== "scanned") continue;
+        for (const state of page.states) addState.run(scanId, page.url, state);
+      }
+
+      const summary: ScanSummary = { scanId, newIssues: 0, reopened: 0, stillOpen: 0, gone: 0 };
+      const find = db.prepare("SELECT id, status FROM issues WHERE site = ? AND fingerprint = ?");
+      const insert = db.prepare(
+        `INSERT INTO issues (fingerprint, site, rule_id, impact, wcag, help, help_url, status,
+                             first_seen_scan, last_seen_scan)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)`,
+      );
+      const update = db.prepare(
+        "UPDATE issues SET status = ?, impact = ?, last_seen_scan = ? WHERE id = ?",
+      );
+      const addOccurrence = db.prepare(
+        `INSERT INTO occurrences (scan_id, issue_id, page_url, state, target, ancestry, html, summary)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+
+      for (const issue of issues) {
+        const existing = find.get(site, issue.fingerprint) as
+          | { id: number; status: IssueStatus }
+          | undefined;
+        let issueId: number;
+        if (existing === undefined) {
+          const row = insert.run(
+            issue.fingerprint,
+            site,
+            issue.ruleId,
+            issue.impact,
+            JSON.stringify(issue.wcag),
+            issue.help,
+            issue.helpUrl,
+            scanId,
+            scanId,
+          );
+          issueId = Number(row.lastInsertRowid);
+          summary.newIssues++;
+        } else {
+          issueId = existing.id;
+          const wasGone = existing.status === "gone";
+          const status: IssueStatus = wasGone ? "reopened" : existing.status;
+          if (wasGone) summary.reopened++;
+          else summary.stillOpen++;
+          update.run(status, issue.impact, scanId, issueId);
+        }
+        for (const o of issue.occurrences) {
+          addOccurrence.run(
+            scanId,
+            issueId,
+            o.pageUrl,
+            o.state,
+            JSON.stringify(o.target),
+            JSON.stringify(o.ancestry),
+            o.html,
+            o.summary,
+          );
+        }
+      }
+
+      // Not seen in this scan, and every place it was last seen was re-scanned: it has gone.
+      const gone = db
+        .prepare(
+          `UPDATE issues SET status = 'gone'
+           WHERE site = ? AND status != 'gone' AND last_seen_scan != ?
+             AND NOT EXISTS (
+               SELECT 1 FROM occurrences o
+               WHERE o.issue_id = issues.id AND o.scan_id = issues.last_seen_scan
+                 AND NOT EXISTS (
+                   SELECT 1 FROM scanned_states s
+                   WHERE s.scan_id = ? AND s.page_url = o.page_url AND s.state = o.state))`,
+        )
+        .run(site, scanId, scanId);
+      summary.gone = Number(gone.changes);
+
+      db.exec("COMMIT");
+      return summary;
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  listIssues(filter: { status?: IssueStatus; site?: string } = {}): IssueRow[] {
+    const rows = this.#db
+      .prepare(
+        `SELECT i.*, COUNT(o.id) AS occurrences, COUNT(DISTINCT o.page_url) AS pages,
+                MIN(o.page_url) AS example_page, MIN(o.target) AS example_target
+         FROM issues i
+         JOIN occurrences o ON o.issue_id = i.id AND o.scan_id = i.last_seen_scan
+         WHERE (?1 IS NULL OR i.status = ?1) AND (?2 IS NULL OR i.site = ?2)
+         GROUP BY i.id
+         ORDER BY CASE i.impact WHEN 'critical' THEN 4 WHEN 'serious' THEN 3
+                  WHEN 'moderate' THEN 2 WHEN 'minor' THEN 1 ELSE 0 END DESC,
+                  occurrences DESC, i.rule_id, i.fingerprint`,
+      )
+      .all(filter.status ?? null, filter.site ?? null) as Record<string, unknown>[];
+    return rows.map((r) => ({
+      fingerprint: String(r.fingerprint),
+      site: String(r.site),
+      ruleId: String(r.rule_id),
+      impact: (r.impact ?? null) as Impact | null,
+      wcag: JSON.parse(String(r.wcag)) as WcagInfo,
+      help: String(r.help),
+      helpUrl: String(r.help_url),
+      status: r.status as IssueStatus,
+      firstSeenScan: Number(r.first_seen_scan),
+      lastSeenScan: Number(r.last_seen_scan),
+      occurrences: Number(r.occurrences),
+      pages: Number(r.pages),
+      examplePage: String(r.example_page),
+      exampleTarget: (JSON.parse(String(r.example_target)) as string[]).join(" "),
+    }));
+  }
+
+  /** The issue register as CSV, for spreadsheets and compliance teams. */
+  exportCsv(filter: { status?: IssueStatus; site?: string } = {}): string {
+    const header = [
+      "fingerprint",
+      "status",
+      "rule",
+      "impact",
+      "wcag_criteria",
+      "wcag_level",
+      "en_301_549",
+      "pages",
+      "occurrences",
+      "example_page",
+      "example_target",
+      "first_seen_scan",
+      "last_seen_scan",
+      "help_url",
+    ];
+    const lines = this.listIssues(filter).map((i) =>
+      [
+        i.fingerprint,
+        i.status,
+        i.ruleId,
+        i.impact ?? "",
+        i.wcag.criteria.join(" "),
+        i.wcag.level ?? (i.wcag.bestPractice ? "best-practice" : ""),
+        i.wcag.en301549.join(" "),
+        i.pages,
+        i.occurrences,
+        i.examplePage,
+        i.exampleTarget,
+        i.firstSeenScan,
+        i.lastSeenScan,
+        i.helpUrl,
+      ]
+        .map(csvCell)
+        .join(","),
+    );
+    return `${[header.join(","), ...lines].join("\n")}\n`;
+  }
+}
+
+/** Quote a CSV cell when needed, and defuse spreadsheet formulas (=, +, -, @ at the start). */
+export function csvCell(value: string | number): string {
+  let text = String(value);
+  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  return /[",\n\r]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+}
