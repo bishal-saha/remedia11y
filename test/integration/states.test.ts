@@ -55,3 +55,16 @@ describe("discoverToggles", () => {
     expect(await discoverToggles(page, 0)).toEqual([]);
   });
 });
+
+describe("dev-server overlays", () => {
+  it("never offers a dev server's own UI (Next's dev tools button) as a state", async () => {
+    await page.setContent(`
+      <button aria-expanded="false">Menu</button>
+      <nextjs-portal></nextjs-portal>
+      <script>
+        document.querySelector("nextjs-portal").attachShadow({ mode: "open" }).innerHTML =
+          '<button aria-haspopup="menu">Open Next.js Dev Tools</button>';
+      </script>`);
+    expect((await discoverToggles(page, 10)).map((t) => t.name)).toEqual(["Menu"]);
+  });
+});

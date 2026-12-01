@@ -3,9 +3,9 @@
 Finds accessibility (WCAG 2.2) issues in a running web app, traces each one to the source code that
 produced it, proposes a verified fix and opens a pull request. No overlays, no compliance claims.
 
-**Status:** phase 2 of 8. What works today: scanning, interactive states, axe plus five checks
-of remedia11y's own, and the issue register. Source mapping, fixes and pull requests come in later
-phases.
+**Status:** phase 3 of 8. What works today: scanning, interactive states, axe plus five checks
+of remedia11y's own, the issue register, and mapping every finding to the source line that
+renders it. Fixes and pull requests come in later phases.
 
 ## What it does
 
@@ -42,6 +42,56 @@ phases.
 - **Keeps an issue register** (SQLite) across scans: new, still open, gone, reopened. An issue is
   only marked gone when every page and state where it was last seen was scanned again.
 - Prints a summary, writes JSON (`--json`) and exports the register as CSV.
+
+## Where to fix it: source mapping
+
+Every finding can carry the place in your code that rendered the failing element, with how sure
+remedia11y is:
+
+| Confidence | Meaning | Fixed automatically (phase 4) |
+|---|---|---|
+| `exact` | the JSX or HTML element that rendered it | yes |
+| `call-site` | the element is inside a library component; this is where your code uses it | yes |
+| `heuristic` | a guess (an enclosing element, or a text search) | never: report only |
+
+It also lists the **call sites** (`used at app/page.tsx:9 (ProductCard)`), because a missing `alt`
+on an `<img>` inside a shared component is usually fixed where the component is used.
+
+How, in order:
+
+1. **A dev-only loader** adds `data-r11y-src="file:line:col"` to every HTML element in your JSX.
+   Next.js 16 (Turbopack): `export default withRemedia11y(config)` from `remedia11y/next`. Vite:
+   `plugins: [remedia11y(), react()]` from `remedia11y/vite`. Only `next dev` / `vite` serve; builds
+   are untouched. `remedia11y init` prints the snippet for your project.
+2. **React's dev stacks** (with `--source <dir>`): React 19 keeps, in development, the stack where
+   each element was created. Source-mapped, it gives the element's line even without the loader,
+   and the chain of components that rendered it, Server Components included. This reads React
+   internals, tested on React 19.3; if they change, remedia11y falls back without failing.
+3. **Static HTML** (`"source": { "static": "." }`): the element's line in the served file.
+4. **Search** (with `--source`), when nothing else worked: the one line that best matches the
+   element's id, text and classes. Always a guess.
+
+Safety: source maps are fetched only from the scanned site; files are read only inside the
+`--source` folder; nothing in your project is ever written.
+
+Measured on the fixture apps (`npm run test:apps`, hand-labelled answers in
+`fixtures/*/expected-locations.json` and `demo/kestrel-shop/expected-locations.json`):
+
+| Setup | Findings | Element line correct | Wrong `exact` | Edit location offered |
+|---|---|---|---|---|
+| Next 16, loader + `--source` | 7 | 5/5 | 0 | 7/7 |
+| Next 16, `--source` only (no loader) | 7 | 5/5 | 0 | 7/7 |
+| Next 16, loader only | 7 | 5/5 | 0 | 2/7 (no call sites) |
+| Vite 8, plugin + `--source` | 4 | 4/4 | 0 | 4/4 |
+| Vite 8, `--source` only | 4 | 4/4 | 0 | 4/4 |
+| Kestrel demo, static HTML | 29 | 29/29 | 0 | 28/29 |
+
+The one miss is real: a cookie banner covers a focused link, and the fix belongs to the banner, not
+the link. These are small fixtures written for the job; numbers on real apps come in phase 8.
+
+Grouping uses the fix location: identical cards from one component are one issue; the same footer
+copied into five HTML files is five (five edits). When a line moves because someone edited the
+file above it, the register still recognises the issue.
 
 ## Quick start
 

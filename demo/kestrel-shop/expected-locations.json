@@ -1,0 +1,223 @@
+{
+  "comment": "Hand-labelled from the HTML (each SEEDED comment sits on the line before its element). host = the element's own line; fixAt = the line a developer would edit, when that is somewhere else. Locations are file:line relative to this folder.",
+  "findings": [
+    {
+      "rule": "image-alt",
+      "page": "/",
+      "state": "default",
+      "count": 1,
+      "host": "index.html:28",
+      "fixAt": "index.html:28"
+    },
+    {
+      "rule": "color-contrast",
+      "page": "/",
+      "state": "default",
+      "count": 1,
+      "host": "index.html:30",
+      "fixAt": "index.html:30"
+    },
+    {
+      "rule": "link-name",
+      "page": "/",
+      "state": "default",
+      "count": 1,
+      "host": "index.html:34",
+      "fixAt": "index.html:34"
+    },
+    {
+      "rule": "link-name",
+      "page": "/",
+      "state": "toggle: Menu",
+      "count": 1,
+      "host": "index.html:16",
+      "fixAt": "index.html:16"
+    },
+    {
+      "rule": "link-name",
+      "page": "/category.html",
+      "state": "default",
+      "count": 1,
+      "host": "category.html:48",
+      "fixAt": "category.html:48"
+    },
+    {
+      "rule": "link-name",
+      "page": "/category.html",
+      "state": "toggle: Menu",
+      "count": 1,
+      "host": "category.html:16",
+      "fixAt": "category.html:16"
+    },
+    {
+      "rule": "link-name",
+      "page": "/product.html",
+      "state": "default",
+      "count": 1,
+      "host": "product.html:49",
+      "fixAt": "product.html:49"
+    },
+    {
+      "rule": "link-name",
+      "page": "/product.html",
+      "state": "toggle: Menu",
+      "count": 1,
+      "host": "product.html:16",
+      "fixAt": "product.html:16"
+    },
+    {
+      "rule": "link-name",
+      "page": "/cart.html",
+      "state": "default",
+      "count": 1,
+      "host": "cart.html:40",
+      "fixAt": "cart.html:40"
+    },
+    {
+      "rule": "link-name",
+      "page": "/cart.html",
+      "state": "toggle: Menu",
+      "count": 1,
+      "host": "cart.html:16",
+      "fixAt": "cart.html:16"
+    },
+    {
+      "rule": "link-name",
+      "page": "/contact.html",
+      "state": "default",
+      "count": 1,
+      "host": "contact.html:40",
+      "fixAt": "contact.html:40"
+    },
+    {
+      "rule": "link-name",
+      "page": "/contact.html",
+      "state": "toggle: Menu",
+      "count": 1,
+      "host": "contact.html:16",
+      "fixAt": "contact.html:16"
+    },
+    {
+      "rule": "button-name",
+      "page": "/category.html",
+      "state": "default",
+      "count": 1,
+      "host": "category.html:34",
+      "fixAt": "category.html:34"
+    },
+    {
+      "rule": "button-name",
+      "page": "/category.html",
+      "state": "default",
+      "count": 1,
+      "host": "category.html:41",
+      "fixAt": "category.html:41"
+    },
+    {
+      "rule": "target-size",
+      "page": "/category.html",
+      "state": "default",
+      "count": 2,
+      "host": "category.html:36",
+      "fixAt": "category.html:36"
+    },
+    {
+      "rule": "target-size",
+      "page": "/category.html",
+      "state": "default",
+      "count": 2,
+      "host": "category.html:42",
+      "fixAt": "category.html:42"
+    },
+    {
+      "rule": "image-alt",
+      "page": "/product.html",
+      "state": "default",
+      "count": 1,
+      "host": "product.html:28",
+      "fixAt": "product.html:28"
+    },
+    {
+      "rule": "image-alt",
+      "page": "/product.html",
+      "state": "toggle: Size guide",
+      "count": 1,
+      "host": "product.html:37",
+      "fixAt": "product.html:37"
+    },
+    {
+      "rule": "label",
+      "page": "/product.html",
+      "state": "toggle: Join the newsletter",
+      "count": 1,
+      "host": "product.html:43",
+      "fixAt": "product.html:43"
+    },
+    {
+      "rule": "html-has-lang",
+      "page": "/cart.html",
+      "state": "default",
+      "count": 1,
+      "host": "cart.html:2",
+      "fixAt": "cart.html:2"
+    },
+    {
+      "rule": "label",
+      "page": "/cart.html",
+      "state": "default",
+      "count": 1,
+      "host": "cart.html:34",
+      "fixAt": "cart.html:34"
+    },
+    {
+      "rule": "color-contrast",
+      "page": "/contact.html",
+      "state": "journey: contact form errors",
+      "count": 1,
+      "host": "contact.html:33",
+      "fixAt": "contact.html:33"
+    },
+    {
+      "rule": "r11y-reflow",
+      "page": "/category.html",
+      "state": "viewport: 320px",
+      "count": 1,
+      "host": "category.html:28",
+      "fixAt": "category.html:28"
+    },
+    {
+      "rule": "r11y-focus-visible",
+      "page": "/product.html",
+      "state": "default",
+      "count": 1,
+      "host": "product.html:31",
+      "fixAt": "product.html:31"
+    },
+    {
+      "rule": "r11y-keyboard",
+      "page": "/product.html",
+      "state": "default",
+      "count": 1,
+      "host": "product.html:33",
+      "fixAt": "product.html:33"
+    },
+    {
+      "rule": "r11y-no-keyboard-trap",
+      "page": "/cart.html",
+      "state": "default",
+      "count": 1,
+      "host": "cart.html:34",
+      "fixAt": "cart.html:34",
+      "why": "the trap is app.js's keydown handler on this field; the field is where the finding points"
+    },
+    {
+      "rule": "r11y-focus-not-obscured",
+      "page": "/contact.html",
+      "state": "default",
+      "count": 1,
+      "host": "contact.html:40",
+      "fixAt": "contact.html:43",
+      "why": "the footer link is what gets covered, but the fix belongs to the fixed cookie banner that covers it"
+    }
+  ]
+}

@@ -11,6 +11,7 @@ import { type PageContext, runAxe } from "../engine/axe.ts";
 import { normaliseSelector } from "../group.ts";
 import { type MappingContext, mappingContext, mapSources } from "../mapper/index.ts";
 import type { Finding } from "../model.ts";
+import { inDevOverlay } from "./dev-overlays.ts";
 import { discoverToggles, openToggle, runJourney, type Toggle } from "./states.ts";
 import { isExcluded, normaliseUrl, resolveLinks, sameOrigin } from "./urls.ts";
 
@@ -341,7 +342,11 @@ async function customChecks(
     });
     if (result.unfinished !== undefined)
       record.stateErrors.push(`${ctx.state}: ${result.unfinished}`);
-    return await mapSources(page, result.findings, tabs.mapping);
+    return await mapSources(
+      page,
+      result.findings.filter((f) => !inDevOverlay(f)),
+      tabs.mapping,
+    );
   } catch (error) {
     record.stateErrors.push(`${ctx.state}: keyboard and focus checks failed: ${firstLine(error)}`);
     return [];
@@ -350,5 +355,6 @@ async function customChecks(
 
 /** axe on the page as it is now, each finding mapped to source while its element still exists. */
 async function axe(page: Page, ctx: PageContext, tabs: Tabs): Promise<Finding[]> {
-  return mapSources(page, await runAxe(page, ctx), tabs.mapping);
+  const found = (await runAxe(page, ctx)).filter((f) => !inDevOverlay(f));
+  return mapSources(page, found, tabs.mapping);
 }
