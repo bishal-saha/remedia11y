@@ -10,7 +10,7 @@
  */
 
 import type { AttributeRange } from "../fix/codemods/locate.ts";
-import { elementAt, enclosingProps, offsetOf } from "../fix/codemods/locate.ts";
+import { elementAt, enclosingComponent, offsetOf } from "../fix/codemods/locate.ts";
 import type { OwnerLocation, SourceLocation } from "../model.ts";
 import type { TextKind } from "./drafter.ts";
 
@@ -55,11 +55,19 @@ export function namePlacement(
   // {expression}: only a prop the component destructures can be followed to a call site.
   const prop = existing.identifier;
   if (prop === undefined) return { reason: `${attr} is computed: a person should check its value` };
-  const props = enclosingProps(text, host.file, offsetOf(text, host.line, host.column));
+  const component = enclosingComponent(text, host.file, offsetOf(text, host.line, host.column));
+  const props = component?.props ?? null;
   if (props === null || !props.includes(prop)) {
     return { reason: `${attr}={${prop}} is not a prop of the component: a person should check it` };
   }
   const owner = owners[0];
+  // The prop must belong to the component whose call site we would edit (not to a .map()
+  // callback or a render helper inside it).
+  if (owner !== undefined && component?.name !== owner.component) {
+    return {
+      reason: `${attr}={${prop}} belongs to ${component?.name ?? "an inner function"}, not to ${owner.component}: a person should check it`,
+    };
+  }
   if (owner === undefined || owner.at.column === 0) {
     return {
       reason: `${attr} comes from the "${prop}" prop, but where the component is used is unknown`,
@@ -67,7 +75,7 @@ export function namePlacement(
   }
   const callText = read(owner.at.file);
   const call = elementAt(callText, owner.at.file, owner.at.line, owner.at.column);
-  if (call === null || !/^[A-Z]|\./.test(call.tag)) {
+  if (call === null || !/^[A-Z]|\./.test(call.tag) || call.tag !== owner.component) {
     return { reason: "the component's call site could not be read" };
   }
   if (call.hasSpread) return { reason: "the call site spreads props: the prop may be set there" };

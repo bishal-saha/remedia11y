@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { costOf, type DraftRequest, kindFor, rejectDraft } from "../../src/llm/drafter.ts";
+import {
+  costOf,
+  type DraftRequest,
+  displayText,
+  kindFor,
+  rejectDraft,
+} from "../../src/llm/drafter.ts";
 
 const request = (overrides: Partial<DraftRequest> = {}): DraftRequest => ({
   ruleId: "image-alt",
@@ -52,5 +58,26 @@ describe("costOf", () => {
   it("prices calls per million tokens, and never treats an unknown model as free", () => {
     expect(costOf("claude-opus-5-5", 1_000_000, 100_000)).toBeCloseTo(6, 6);
     expect(costOf("some-new-model", 1_000, 0)).toBeGreaterThan(0);
+  });
+});
+
+describe("review fixes (p5-s08)", () => {
+  it("refuses control, bidi and escape characters, line breaks, & and curly quotes", () => {
+    for (const text of [
+      "Boot\u001b[2J",
+      "Boot\nline two",
+      "Boot\u202Eeman",
+      "Boot \\ poles",
+      "Boot &quot; x",
+      "Boot &#34; x",
+      "\u201cBoot\u201d",
+    ]) {
+      expect(rejectDraft(draft(text), request()), JSON.stringify(text)).toMatch(/do not belong/);
+    }
+  });
+
+  it("displayText makes model text safe for a terminal: one line, no control characters, clipped", () => {
+    expect(displayText("a\u001b[31mb\nc", 200)).toBe("a [31mb c");
+    expect(displayText("x".repeat(300))).toHaveLength(200);
   });
 });

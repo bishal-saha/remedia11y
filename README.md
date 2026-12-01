@@ -3,7 +3,7 @@
 Finds accessibility (WCAG 2.2) issues in a running web app, traces each one to the source code that
 produced it, proposes a verified fix and opens a pull request. No overlays, no compliance claims.
 
-**Status:** phase 4 of 8. What works today: scanning, interactive states, axe plus five checks
+**Status:** phase 5 of 8. What works today: scanning, interactive states, axe plus five checks
 of remedia11y's own, the issue register, mapping every finding to the source line that renders
 it, and **verified fixes** for the mechanical rules (no LLM). Fixes that need words (alt text,
 names, labels) and pull requests come in later phases.
@@ -144,6 +144,31 @@ On the Kestrel demo: 27 issues → 5 fixed and verified, 1 rejected (a real `<bu
 different and pushes the page; static HTML has no other safe fix), 17 need text, 4 need a person.
 On the Next fixture, the clickable `<div>` gets the keyboard fallback, verified through Turbopack's
 hot reload.
+
+## Drafted words: `remedia11y fix --llm`
+
+Alt text, button and link names and form labels need **words**, which a codemod cannot know. With
+`--llm`, Claude drafts them; remedia11y writes them where the code takes them (on the element, or
+as the prop a component forwards, where that component is used) and verifies each one in the
+browser like any fix. Every draft is marked **"review the words"**: the browser proves the words
+are in the right place, not that they are true.
+
+```bash
+export ANTHROPIC_API_KEY=…    # or: ant auth login
+remedia11y fix --config remedia11y.config.json --llm                 # dry run: patches
+remedia11y fix --config remedia11y.config.json --llm --max-cost 0.50 # cap the spend (US$)
+```
+
+- One call per issue to `claude-opus-5-5` (change with `--llm-model`), structured output; the
+  budget (default US$1) stops drafting once reached, so a run can exceed it by at most one call.
+- Sent: the element's markup (without live `value`s), a screenshot of it, the nearest heading and
+  surrounding text, the page title and URL path, and about 12 source lines around the element
+  and its call site. Nothing else.
+- Refused: generic words ("Image", "icon", "click here"), file names, text that is too long, and
+  any quotes, braces, markup, `&`, backslashes, control or invisible characters. A "decorative"
+  verdict is never applied automatically; neither is one text for a list that renders different
+  items.
+- Without `--llm` nothing changes: codemods only, no key, no cost.
 
 ## Quick start
 

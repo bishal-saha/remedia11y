@@ -116,6 +116,15 @@ function issuesCommand(options: { db: string; status?: IssueStatus; csv?: boolea
   }
 }
 
+/** --max-cost: a number of US$ from 0 to 100 (NaN would switch the budget off). */
+function costLimit(value: string): number {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 0 || n > 100) {
+    throw new InvalidArgumentError("expected a number of US$ from 0 to 100");
+  }
+  return n;
+}
+
 interface FixCliOptions {
   config?: string;
   source?: string;
@@ -195,7 +204,7 @@ export function buildProgram(setExit: (code: number) => void): Command {
     .option("--lang <tag>", "language for html-has-lang (default: what most pages use)")
     .option("--llm", "draft alt text, names and labels with Claude (needs an API key; costs money)")
     .option("--llm-model <id>", "model for --llm (default: claude-opus-5-5)")
-    .option("--max-cost <usd>", "stop drafting after this many US$ (default: 1)", Number.parseFloat)
+    .option("--max-cost <usd>", "stop drafting after this many US$, 0-100 (default: 1)", costLimit)
     .option("--max-pages <n>", "stop after this many pages", positiveInt)
     .option("-q, --quiet", "no progress lines on stderr")
     .action(async (url: string | undefined, options: FixCliOptions) => {

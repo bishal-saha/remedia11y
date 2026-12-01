@@ -36,6 +36,11 @@ export interface VerifyTarget {
   ruleId: string;
   /** The fixed elements' visible text (for the tree check). */
   text: string | readonly string[];
+  /**
+   * Names drafted onto elements (several fixes checked together): a line that only gained one of
+   * these is paired with the line it came from, whatever the tree allowance.
+   */
+  names?: readonly string[];
 }
 
 const list = (value: string | readonly string[]) =>
@@ -153,7 +158,23 @@ export function compareStates(
   // 3: accessibility tree. A changed line counts as "about the element" only when it names the
   // element's whole text ("- button \"Save\"", "- text: Save"), not when the text merely occurs in
   // it ("Add" in "Add to cart"). And the element must still be there afterwards.
-  const { removed, added } = lineDiff(before.aria, after.aria);
+  let { removed, added } = lineDiff(before.aria, after.aria);
+  // A line that only gained a drafted name (several fixes checked together) is explained: pair
+  // it with the removed line it came from.
+  const drafted = target.names ?? [];
+  if (drafted.length > 0) {
+    const pool = [...removed];
+    const keep: string[] = [];
+    for (const line of added) {
+      const name = drafted.find((d) => line.includes(` "${d}"`));
+      const plain = name === undefined ? null : line.replace(` "${name}"`, "");
+      const at = plain === null ? -1 : pool.indexOf(plain);
+      if (at >= 0) pool.splice(at, 1);
+      else keep.push(line);
+    }
+    removed = pool;
+    added = keep;
+  }
   const changed = [...removed, ...added];
   if (changed.length > 0) {
     const texts = list(target.text)

@@ -90,20 +90,18 @@ export class ClaudeDrafter implements TextDrafter {
         output_config: { effort: "low", format: betaZodOutputFormat(DraftSchema) },
         messages: [{ role: "user", content: buildMessage(request) }],
       });
-      const usage = response.usage;
-      const cost = costOf(response.model, usage.input_tokens, usage.output_tokens);
-      const spend = {
-        costUsd: cost,
-        inputTokens: usage.input_tokens,
-        outputTokens: usage.output_tokens,
-      };
+      const spend = spendOf(response);
       if (response.stop_reason === "refusal") {
         return { failed: "the model declined to write this", ...spend };
       }
       if (response.stop_reason === "max_tokens") {
         return { failed: "the model's answer was incomplete", ...spend };
       }
-      const text = response.content.find((b) => b.type === "text")?.text ?? "";
+      // With a fallback, content keeps what the declining model wrote before the fallback block:
+      // the answer is the text after the last one.
+      const lastFallback = response.content.map((b) => b.type).lastIndexOf("fallback");
+      const text =
+        response.content.slice(lastFallback + 1).find((b) => b.type === "text")?.text ?? "";
       let json: unknown;
       try {
         json = JSON.parse(text);
@@ -125,4 +123,29 @@ export class ClaudeDrafter implements TextDrafter {
       return { failed, costUsd: 0, inputTokens: 0, outputTokens: 0 };
     }
   }
+}
+
+/**
+ * Tokens and cost of a response. With a server-side fallback the top-level usage covers every
+ * model that ran; each entry of usage.iterations says which model and how much, so price those.
+ */
+export function spendOf(response: {
+  model: string;
+  usage: {
+    input_tokens: number;
+    output_tokens: number;
+    iterations?: { model?: string | null; input_tokens?: number; output_tokens?: number }[] | null;
+  };
+}): { costUsd: number; inputTokens: number; outputTokens: number } {
+  const { usage } = response;
+  const parts = usage.iterations?.filter((i) => typeof i.input_tokens === "number") ?? [];
+  const costUsd =
+    parts.length > 0
+      ? parts.reduce(
+          (sum, i) =>
+            sum + costOf(i.model ?? response.model, i.input_tokens ?? 0, i.output_tokens ?? 0),
+          0,
+        )
+      : costOf(response.model, usage.input_tokens, usage.output_tokens);
+  return { costUsd, inputTokens: usage.input_tokens, outputTokens: usage.output_tokens };
 }

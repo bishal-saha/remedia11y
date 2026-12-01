@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { type Browser, chromium } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadConfig } from "../../src/config.ts";
+import { crawl } from "../../src/crawl/crawler.ts";
 import type { FixOutcome } from "../../src/fix/model.ts";
 import { type FixRun, runFix } from "../../src/fix/runner.ts";
 import type { DraftRequest } from "../../src/llm/drafter.ts";
@@ -120,6 +121,30 @@ describe("guards and budget", () => {
       expect(pricey.llm?.calls).toBe(2);
       const last = pricey.outcomes.at(-1);
       expect(last?.kind === "needs-text" && last.reason).toMatch(/budget .* is used up/);
+    } finally {
+      await server.close();
+    }
+  }, 900_000);
+});
+
+describe("fix --llm --apply (review p5-s08)", () => {
+  it("applies the verified drafts, and a new scan no longer finds those images", async () => {
+    const { dir, server } = await demoCopy();
+    try {
+      const config = loadConfig(join(dir, "remedia11y.config.json"), { url: server.url });
+      const run = await runFix(config, {
+        apply: true,
+        rules: ["image-alt"],
+        drafter: new FakeDrafter(words),
+        stateDir: `${dir}-apply`,
+        browser,
+      });
+      expect(run.applied).toBe(true);
+      expect(readFileSync(join(dir, "product.html"), "utf8")).toContain(
+        '<img alt="Ridge Trail Boot in brown leather" src="boot.svg"',
+      );
+      const rescan = await crawl(config, { browser });
+      expect(rescan.findings.filter((f) => f.ruleId === "image-alt")).toEqual([]);
     } finally {
       await server.close();
     }

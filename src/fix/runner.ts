@@ -18,7 +18,7 @@ import type { ScanConfig } from "../config.ts";
 import { crawl, type ScanResult } from "../crawl/crawler.ts";
 import { groupFindings, type Issue } from "../group.ts";
 import { collectContext } from "../llm/context.ts";
-import { kindFor, rejectDraft, type TextDrafter } from "../llm/drafter.ts";
+import { displayText, kindFor, rejectDraft, type TextDrafter } from "../llm/drafter.ts";
 import { namePlacement } from "../llm/name-source.ts";
 import { Symbolicator } from "../mapper/stack.ts";
 import type { Finding } from "../model.ts";
@@ -592,7 +592,13 @@ async function applyTogether(
   ];
   const allow = {
     pixels: fixes.some((f) => f.proposal.allow.pixels === "element") ? "element" : "none",
-    tree: fixes.some((f) => f.proposal.allow.tree === "element") ? "element" : "none",
+    // Drafted names are paired with their lines first (target.names in compareStates); what is
+    // left must be about the element-allowed fixes, or nothing.
+    tree: fixes.some((f) => f.proposal.allow.tree === "element")
+      ? "element"
+      : fixes.some((f) => f.proposal.allow.tree === "name")
+        ? "name"
+        : "none",
   } as const;
   const befores = new Map<string, StateCapture>();
   for (const [k, key] of states) befores.set(k, await site.before(key, regions(key.pageUrl)));
@@ -602,7 +608,10 @@ async function applyTogether(
     log(`could not apply them together: ${error instanceof Error ? error.message : String(error)}`);
     return false;
   }
-  const texts = fixes.map((f) => f.draft?.text ?? textOf(f.issue.occurrences[0]?.html ?? ""));
+  const texts = fixes
+    .filter((f) => f.draft === undefined)
+    .map((f) => textOf(f.issue.occurrences[0]?.html ?? ""));
+  const names = fixes.flatMap((f) => (f.draft ? [f.draft.text] : []));
   for (const [k, key] of states) {
     const before = befores.get(k) as StateCapture;
     const fixed = fixedIn(
@@ -610,7 +619,7 @@ async function applyTogether(
         f.issue.occurrences.filter((o) => o.pageUrl === key.pageUrl && o.state === key.state),
       ),
     );
-    const target = { fixed, ruleId: "the fixed issues", text: texts };
+    const target = { fixed, ruleId: "the fixed issues", text: texts, names };
     const after = await site.after(key, regions(key.pageUrl), before, fixed);
     const relayout = fixes.some((f) => f.proposal.relayout?.includes(key.state) ?? false);
     const verdict = compareStates(before, after, target, allow, relayout);
@@ -660,7 +669,7 @@ async function draftOne(issue: Issue, site: Site, drafting: Drafting): Promise<F
   // (two <img> on one line) needs one text each.
   const hosts = new Set(
     issue.occurrences.map((o) =>
-      o.source?.host ? `${o.source.host.line}:${o.source.host.column}` : "",
+      o.source?.host ? `${o.source.host.file}:${o.source.host.line}:${o.source.host.column}` : "",
     ),
   );
   if (hosts.size > 1) {
@@ -670,12 +679,27 @@ async function draftOne(issue: Issue, site: Site, drafting: Drafting): Promise<F
       reason: `it covers ${hosts.size} elements written separately on one line: each needs its own words`,
     };
   }
+  // One line of code that renders different things (a list, a template fed with data): one text
+  // written there would be shown for all of them. Only identical copies may share a draft.
+  if (new Set(issue.occurrences.map((o) => o.html)).size > 1) {
+    return {
+      issue,
+      kind: "needs-person",
+      reason:
+        "this line renders different content in different places (a list or template): the words must come from the data",
+    };
+  }
   const first = issue.occurrences[0] as Finding;
   const selector = first.target.length === 1 ? (first.target[0] ?? "") : "";
   if (selector === "" || selector.includes(" >>> ")) {
     return { issue, kind: "needs-person", reason: "the element is in an iframe or shadow DOM" };
   }
-  const placement = namePlacement(host, owners, kind, (file) => site.workspace.read(file));
+  let placement: ReturnType<typeof namePlacement>;
+  try {
+    placement = namePlacement(host, owners, kind, (file) => site.workspace.read(file));
+  } catch (error) {
+    return { issue, kind: "needs-person", reason: `cannot read the source: ${String(error)}` };
+  }
   if ("reason" in placement) return { issue, kind: "needs-person", reason: placement.reason };
   if (drafting.costUsd >= drafting.maxCostUsd) {
     return {
@@ -720,13 +744,17 @@ async function draftOne(issue: Issue, site: Site, drafting: Drafting): Promise<F
   const draft = result.draft;
   const problem = rejectDraft(draft, request);
   if (problem !== null) {
-    return { issue, kind: "needs-text", reason: `draft "${draft.text}" not used: ${problem}` };
+    return {
+      issue,
+      kind: "needs-text",
+      reason: `draft "${displayText(draft.text, 80)}" not used: ${problem}`,
+    };
   }
   if (draft.decorative) {
     return {
       issue,
       kind: "needs-person",
-      reason: `the draft says the image is decorative (alt=""): ${draft.reason} A person must confirm that.`,
+      reason: `the draft says the image is decorative (alt=""): ${displayText(draft.reason)} A person must confirm that.`,
     };
   }
   const summary = { alt: "Alt text", name: "Accessible name", label: "Label" }[kind];
@@ -742,6 +770,6 @@ async function draftOne(issue: Issue, site: Site, drafting: Drafting): Promise<F
     proposal,
     patch: patchOf(proposal.edits, site.workspace),
     notes: verdict.notes,
-    draft: { text: words, reason: draft.reason, model: drafting.drafter.model },
+    draft: { text: words, reason: displayText(draft.reason), model: drafting.drafter.model },
   };
 }

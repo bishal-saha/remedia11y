@@ -106,4 +106,43 @@ describe("ClaudeDrafter", () => {
       "the model's answer had the wrong shape",
     );
   });
+
+  it("prices each model that ran, and reads the answer after a fallback (review p5-s08)", async () => {
+    const answer = {
+      text: "Brown leather hiking boot",
+      decorative: false,
+      reason: "Product photo",
+    };
+    const body = {
+      ...message(JSON.stringify(answer)),
+      model: "claude-sonnet-5-5",
+      content: [
+        { type: "text", text: '{"text": "partial' },
+        {
+          type: "fallback",
+          from: { model: "claude-opus-5-5" },
+          to: { model: "claude-sonnet-5-5" },
+        },
+        { type: "text", text: JSON.stringify(answer) },
+      ],
+      usage: {
+        input_tokens: 2000,
+        output_tokens: 150,
+        iterations: [
+          { type: "message", model: "claude-opus-5-5", input_tokens: 1000, output_tokens: 50 },
+          {
+            type: "fallback_message",
+            model: "claude-sonnet-5-5",
+            input_tokens: 1000,
+            output_tokens: 100,
+          },
+        ],
+      },
+    };
+    const { client } = stub(body);
+    const result = await new ClaudeDrafter({ client }).draft(request);
+    expect(result.draft).toEqual(answer);
+    // Opus 1000 in + 50 out at $4/$20, Sonnet 1000 in + 100 out at $2/$10.
+    expect(result.costUsd).toBeCloseTo((1000 * 4 + 50 * 20 + 1000 * 2 + 100 * 10) / 1e6, 9);
+  });
 });

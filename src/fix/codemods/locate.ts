@@ -198,6 +198,18 @@ export function attributeRemoval(
  * function contains it): then an identifier cannot be told apart from a local variable.
  */
 export function enclosingProps(code: string, file: string, offset: number): string[] | null {
+  return enclosingComponent(code, file, offset)?.props ?? null;
+}
+
+/**
+ * The innermost function containing `offset`: its name (function Card / const Card = () =>) and
+ * the props it destructures. null when it does not destructure its first parameter.
+ */
+export function enclosingComponent(
+  code: string,
+  file: string,
+  offset: number,
+): { name: string | null; props: string[] } | null {
   let program: unknown;
   try {
     program = parseJs(code, {
@@ -229,9 +241,30 @@ export function enclosingProps(code: string, file: string, offset: number): stri
     }
   }
   const param = (best?.params as AstNode[] | undefined)?.[0];
-  if (param?.type !== "ObjectPattern") return null;
-  return (param.properties as AstNode[])
+  if (best === null || param?.type !== "ObjectPattern") return null;
+  const props = (param.properties as AstNode[])
     .filter((p) => p.type === "ObjectProperty")
     .map((p) => (p.key as AstNode).name)
     .filter((name): name is string => typeof name === "string");
+  // function Card() {} has its own id; const Card = () => {} is named by the declarator.
+  let name = ((best.id as AstNode | null)?.name as string | undefined) ?? null;
+  if (name === null) {
+    const stack2: unknown[] = [program];
+    while (stack2.length > 0 && name === null) {
+      const value = stack2.pop();
+      if (value === null || typeof value !== "object") continue;
+      if (Array.isArray(value)) {
+        stack2.push(...value);
+        continue;
+      }
+      const node = value as AstNode;
+      if (node.type === "VariableDeclarator" && node.init === best) {
+        name = ((node.id as AstNode).name as string | undefined) ?? null;
+      }
+      for (const [key, child] of Object.entries(node)) {
+        if (key !== "loc" && child !== null && typeof child === "object") stack2.push(child);
+      }
+    }
+  }
+  return { name, props };
 }

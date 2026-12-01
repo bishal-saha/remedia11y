@@ -30,7 +30,7 @@ export async function collectContext(
 ): Promise<DraftRequest> {
   const around = await page.evaluate((selector) => {
     const el = document.querySelector(selector);
-    if (el === null) return { nearby: "", visible: false };
+    if (el === null) return { nearby: "", visible: false, small: false };
     // The closest heading before the element in document order, and the parent's own text.
     let heading = "";
     const all = [...document.querySelectorAll("h1, h2, h3, h4, h5, h6")];
@@ -40,11 +40,16 @@ export async function collectContext(
     }
     const parent = el.parentElement?.textContent ?? "";
     const box = el.getBoundingClientRect();
-    return { nearby: `${heading} | ${parent}`, visible: box.width > 0 && box.height > 0 };
+    return {
+      nearby: `${heading} | ${parent}`,
+      visible: box.width > 0 && box.height > 0,
+      // The API refuses very large images: skip the crop rather than waste a call.
+      small: box.width <= 2_000 && box.height <= 2_000,
+    };
   }, selector);
 
   let image: string | undefined;
-  if (around.visible) {
+  if (around.visible && around.small) {
     const png = await page
       .locator(selector)
       .first()
@@ -66,10 +71,11 @@ export async function collectContext(
   return {
     ruleId: finding.ruleId,
     kind,
-    html: finding.html.slice(0, 2_000),
+    // Live values (a prefilled e-mail, a token) are not the model's business.
+    html: finding.html.replace(/\svalue=("[^"]*"|'[^']*'|[^\s>]+)/gi, "").slice(0, 2_000),
     nearbyText: clip(around.nearby),
     pageTitle: clip(await page.title()),
-    pageUrl: finding.pageUrl,
+    pageUrl: finding.pageUrl.split(/[?#]/)[0] ?? finding.pageUrl,
     ...(image === undefined ? {} : { image }),
     ...(source === undefined ? {} : { source }),
     ...(callSite === undefined ? {} : { callSite }),

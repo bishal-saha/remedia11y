@@ -51,8 +51,17 @@ export interface Draft {
   text: string;
   /** Only for images: purely decorative, so alt="" is right. */
   decorative: boolean;
-  /** One sentence: why these words. Shown to the reviewer. */
+  /** One sentence: why these words. Shown to the reviewer (clipped, control characters removed). */
   reason: string;
+}
+
+/** Model text for a terminal or a report: one line, no control/format characters, clipped. */
+export function displayText(text: string, max = 200): string {
+  const plain = text
+    .replace(/[\p{Cc}\p{Cf}]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return plain.length > max ? `${plain.slice(0, max - 1)}…` : plain;
 }
 
 export interface DraftResult {
@@ -98,9 +107,12 @@ export function rejectDraft(draft: Draft, request: DraftRequest): string | null 
   if (fileName && [fileName, fileName.replace(/\.\w+$/, "")].includes(text.toLowerCase())) {
     return "the draft is the file name";
   }
-  // eslint-style guard against markup or attribute injection into the edited file
-  if (/[<>{}"`]/.test(text))
+  // Nothing that could break out of an attribute, decode into something else (& entities,
+  // backslash escapes), hide in the file or the terminal (control, bidi and other format
+  // characters, line breaks) or look like quoting.
+  if (/[<>{}"'`&\\\u201c\u201d\u2018\u2019]/.test(text) || /[\p{Cc}\p{Cf}]/u.test(text)) {
     return "the draft contains characters that do not belong in an attribute";
+  }
   return null;
 }
 

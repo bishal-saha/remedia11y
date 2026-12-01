@@ -1,4 +1,5 @@
 /** What `remedia11y fix` prints. */
+import { displayText } from "../llm/drafter.ts";
 import { printable } from "../report.ts";
 import type { FixRun } from "./runner.ts";
 
@@ -28,7 +29,7 @@ export function renderFixReport(run: FixRun, apply: boolean): string {
       lines.push(`      ${o.proposal.description}`);
       if (o.draft) {
         lines.push(
-          `      ! drafted by ${o.draft.model}: review the words before shipping. ${o.draft.reason}`,
+          `      ! drafted by ${o.draft.model}: review the words before shipping. ${displayText(o.draft.reason)}`,
         );
       }
       for (const note of o.notes.slice(0, 3)) lines.push(`      · ${note}`);

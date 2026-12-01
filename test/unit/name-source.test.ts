@@ -34,6 +34,16 @@ export function ProductCard({ name, image, alt }: { name: string; image: string;
   );
 }
 `,
+  "components/Gallery.tsx": `export function Gallery({ items }: { items: { src: string; alt?: string }[] }) {
+  return (
+    <ul>
+      {items.map(({ src, alt }) => (
+        <img key={src} src={src} alt={alt} />
+      ))}
+    </ul>
+  );
+}
+`,
   "index.html": `<main>\n  <img src="hero.svg" class="hero">\n  <input type="email" aria-labelledby="t">\n</main>\n`,
 };
 const read = (file: string) => FILES[file] as string;
@@ -105,5 +115,18 @@ describe("namePlacement", () => {
     expect(
       namePlacement({ file: "components/ProductCard.tsx", line: 6, column: 7 }, [], "alt", read),
     ).toMatchObject({ reason: expect.stringContaining("is unknown") });
+  });
+
+  it("does not follow a prop of an inner callback to the outer component's call site (review p5-s08)", () => {
+    expect(
+      namePlacement(
+        { file: "components/Gallery.tsx", line: 5, column: 9 },
+        [owner("Gallery", "app/page.tsx", 4, 7)],
+        "alt",
+        read,
+      ),
+    ).toMatchObject({
+      reason: expect.stringContaining("belongs to an inner function, not to Gallery"),
+    });
   });
 });
