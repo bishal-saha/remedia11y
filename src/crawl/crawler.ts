@@ -1,15 +1,16 @@
 /**
- * Breadth-first, same-origin crawl. One page at a time; every page load and every state is a
- * fresh tab, so nothing a page or a click leaves behind leaks into the next scan.
- * Errors are recorded on the page, never thrown.
+ * Breadth-first, same-origin crawl. One page at a time. Every page load and every state gets its
+ * own browser context (cookies, storage, popups), so nothing a page or a click leaves behind can
+ * change the next scan. Every tab has a time budget. Errors are recorded on the page, never thrown.
  */
 import { setTimeout as sleep } from "node:timers/promises";
-import { type Browser, type BrowserContext, chromium, type Page } from "playwright";
+import { type Browser, chromium, type Page } from "playwright";
 import type { Journey, ScanConfig } from "../config.ts";
 import { runAxe } from "../engine/axe.ts";
+import { normaliseSelector } from "../group.ts";
 import type { Finding } from "../model.ts";
 import { discoverToggles, openToggle, runJourney, type Toggle } from "./states.ts";
-import { normaliseUrl, resolveLinks, sameOrigin } from "./urls.ts";
+import { isExcluded, normaliseUrl, resolveLinks, sameOrigin } from "./urls.ts";
 
 export interface PageRecord {
   url: string;
@@ -46,7 +47,7 @@ export async function crawl(config: ScanConfig, options: CrawlOptions = {}): Pro
   if (startUrl === null) throw new Error(`not an http(s) URL: ${config.url}`);
   const log = options.log ?? (() => {});
   const browser = options.browser ?? (await chromium.launch());
-  const context = await browser.newContext({ viewport: config.viewport });
+  const tabs: Tabs = { browser, config };
   const startedAt = new Date().toISOString();
 
   const pages: PageRecord[] = [];
@@ -59,12 +60,12 @@ export async function crawl(config: ScanConfig, options: CrawlOptions = {}): Pro
       const next = queue.shift() as { url: string; depth: number };
       if (pages.length > 0 && config.delayMs > 0) await sleep(config.delayMs);
       log(`scan ${next.url}`);
-      const scan = await scanPage(context, next.url, next.depth, config, startUrl);
+      const scan = await scanPage(tabs, next.url, next.depth, startUrl);
       pages.push(scan.record);
       findings.push(...scan.findings);
       if (scan.toggles.length > 0) {
         log(`  ${scan.toggles.length} interactive state(s)`);
-        findings.push(...(await scanToggles(context, scan, config, startUrl)));
+        findings.push(...(await scanToggles(tabs, scan, startUrl)));
       }
       if (next.depth >= config.maxDepth) continue;
       for (const link of scan.links) {
@@ -75,10 +76,9 @@ export async function crawl(config: ScanConfig, options: CrawlOptions = {}): Pro
     }
     for (const journey of config.journeys) {
       log(`journey ${journey.name}`);
-      findings.push(...(await scanJourney(context, journey, config, startUrl, pages, findings)));
+      findings.push(...(await scanJourney(tabs, journey, startUrl, pages, findings)));
     }
   } finally {
-    await context.close();
     if (options.browser === undefined) await browser.close();
   }
 
@@ -101,34 +101,61 @@ interface PageScan {
   findings: Finding[];
 }
 
+interface Tabs {
+  browser: Browser;
+  config: ScanConfig;
+}
+
+/**
+ * Run body in a new tab in its own browser context, within a time budget (load + checks + clicks).
+ * Closing the context ends anything still running in it, including a hung page script.
+ */
+async function inTab<T>(tabs: Tabs, body: (page: Page) => Promise<T>): Promise<T> {
+  const { browser, config } = tabs;
+  const context = await browser.newContext({ viewport: config.viewport });
+  const budgetMs = config.timeoutMs * 4;
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`gave up after ${budgetMs} ms`)), budgetMs);
+  });
+  try {
+    return await Promise.race([context.newPage().then(body), timeout]);
+  } finally {
+    clearTimeout(timer);
+    await context.close();
+  }
+}
+
 /** Default state: load, scan, collect links and the toggles worth opening. */
 async function scanPage(
-  context: BrowserContext,
+  tabs: Tabs,
   url: string,
   depth: number,
-  config: ScanConfig,
   startUrl: string,
 ): Promise<PageScan> {
+  const { config } = tabs;
   const record: PageRecord = { url, depth, status: "scanned", states: [], stateErrors: [] };
-  const page = await context.newPage();
   try {
-    const response = await page.goto(url, { waitUntil: "load", timeout: config.timeoutMs });
-    if (response !== null && response.status() >= 400) {
-      return failed(record, `HTTP ${response.status()}`);
-    }
-    if (!sameOrigin(page.url(), startUrl)) {
-      return failed(record, `redirected off the site to ${page.url()}`);
-    }
-    const findings = await runAxe(page, { pageUrl: url, state: "default" });
-    record.states.push("default");
-    const hrefs = await page.$$eval("a[href]", (as) => as.map((a) => a.getAttribute("href") ?? ""));
-    const links = resolveLinks(hrefs, page.url(), startUrl, config.exclude);
-    const toggles = config.autoStates ? await discoverToggles(page, config.maxStatesPerPage) : [];
-    return { record, links, toggles, findings };
+    return await inTab(tabs, async (page) => {
+      const response = await page.goto(url, { waitUntil: "load", timeout: config.timeoutMs });
+      if (response !== null && response.status() >= 400) {
+        return failed(record, `HTTP ${response.status()}`);
+      }
+      if (!sameOrigin(page.url(), startUrl)) {
+        return failed(record, `redirected off the site to ${page.url()}`);
+      }
+      const findings = await runAxe(page, { pageUrl: url, state: "default" });
+      record.states.push("default");
+      const hrefs = await page.$$eval("a[href]", (as) =>
+        as.map((a) => a.getAttribute("href") ?? ""),
+      );
+      const links = resolveLinks(hrefs, page.url(), startUrl, config.exclude);
+      const toggles = config.autoStates ? await discoverToggles(page, config.maxStatesPerPage) : [];
+      return { record, links, toggles, findings };
+    });
   } catch (error) {
+    record.states = [];
     return failed(record, firstLine(error));
-  } finally {
-    await page.close();
   }
 }
 
@@ -142,8 +169,12 @@ function firstLine(error: unknown): string {
   return error instanceof Error ? (error.message.split("\n")[0] ?? "") : String(error);
 }
 
-/** ruleId + element path: the same problem on the same element, whatever state it was seen in. */
-const elementKey = (f: Finding) => `${f.ruleId}|${f.ancestry.join(" | ")}`;
+/**
+ * The same problem on the same element, whatever state it was seen in. Positions are ignored
+ * (opening a menu can shift nth-child indexes); the element's own markup keeps siblings apart.
+ */
+const elementKey = (f: Finding) =>
+  `${f.ruleId}|${f.ancestry.map(normaliseSelector).join(" | ")}|${f.html}`;
 
 /** Keep only what a state adds: problems already present in the default state belong to it. */
 function onlyNew(stateFindings: Finding[], known: readonly Finding[]): Finding[] {
@@ -151,18 +182,25 @@ function onlyNew(stateFindings: Finding[], known: readonly Finding[]): Finding[]
   return stateFindings.filter((f) => !seen.has(elementKey(f)));
 }
 
+/** "toggle: More", then "toggle: More (2)": two controls with one name stay two states. */
+export function stateLabels(names: readonly string[]): string[] {
+  const seen = new Map<string, number>();
+  return names.map((name) => {
+    const n = (seen.get(name) ?? 0) + 1;
+    seen.set(name, n);
+    return n === 1 ? `toggle: ${name}` : `toggle: ${name} (${n})`;
+  });
+}
+
 /** Each toggle: fresh load, click, scan. A click that navigates away is not a state. */
-async function scanToggles(
-  context: BrowserContext,
-  scan: PageScan,
-  config: ScanConfig,
-  startUrl: string,
-): Promise<Finding[]> {
+async function scanToggles(tabs: Tabs, scan: PageScan, startUrl: string): Promise<Finding[]> {
+  const { config } = tabs;
   const { record } = scan;
   const added: Finding[] = [];
-  for (const toggle of scan.toggles) {
-    const state = `toggle: ${toggle.name}`;
-    await inState(context, record, state, config, async (page) => {
+  const labels = stateLabels(scan.toggles.map((t) => t.name));
+  for (const [i, toggle] of scan.toggles.entries()) {
+    const state = labels[i] as string;
+    await inState(tabs, record, state, async (page) => {
       await page.goto(record.url, { waitUntil: "load", timeout: config.timeoutMs });
       await openToggle(page, toggle, config.timeoutMs);
       if (normaliseUrl(page.url()) !== record.url || !sameOrigin(page.url(), startUrl)) {
@@ -177,24 +215,36 @@ async function scanToggles(
 
 /** A scripted journey attaches to the crawled page with the same URL, or adds a page record. */
 async function scanJourney(
-  context: BrowserContext,
+  tabs: Tabs,
   journey: Journey,
-  config: ScanConfig,
   startUrl: string,
   pages: PageRecord[],
   known: readonly Finding[],
 ): Promise<Finding[]> {
-  const url = normaliseUrl(journey.path, startUrl) as string;
+  const { config } = tabs;
+  const url = normaliseUrl(journey.path, startUrl);
+  const state = `journey: ${journey.name}`;
+  // Config validation already refuses paths such as "//other.site"; this is the second lock.
+  if (url === null || !sameOrigin(url, startUrl) || isExcluded(url, config.exclude)) {
+    const record = pages.find((p) => p.url === startUrl) ?? pages[0];
+    record?.stateErrors.push(
+      `${state}: path ${journey.path} is outside the scanned site or excluded`,
+    );
+    return [];
+  }
   let record = pages.find((p) => p.url === url);
   if (record === undefined) {
     record = { url, depth: -1, status: "scanned", states: [], stateErrors: [] };
     pages.push(record);
   }
-  const state = `journey: ${journey.name}`;
   let added: Finding[] = [];
-  await inState(context, record, state, config, async (page) => {
+  await inState(tabs, record, state, async (page) => {
     await page.goto(url, { waitUntil: "load", timeout: config.timeoutMs });
+    if (!sameOrigin(page.url(), startUrl))
+      throw new Error(`redirected off the site to ${page.url()}`);
     await runJourney(page, journey, config.timeoutMs);
+    if (!sameOrigin(page.url(), startUrl))
+      throw new Error(`the journey left the site: ${page.url()}`);
     const found = await runAxe(page, { pageUrl: url, state });
     added = onlyNew(
       found,
@@ -206,20 +256,16 @@ async function scanJourney(
 
 /** Run one state in its own tab; a failure is recorded on the page, never thrown. */
 async function inState(
-  context: BrowserContext,
+  tabs: Tabs,
   record: PageRecord,
   state: string,
-  config: ScanConfig,
   body: (page: Page) => Promise<void>,
 ): Promise<void> {
-  if (config.delayMs > 0) await sleep(config.delayMs);
-  const page = await context.newPage();
+  if (tabs.config.delayMs > 0) await sleep(tabs.config.delayMs);
   try {
-    await body(page);
+    await inTab(tabs, body);
     record.states.push(state);
   } catch (error) {
     record.stateErrors.push(`${state}: ${firstLine(error)}`);
-  } finally {
-    await page.close();
   }
 }

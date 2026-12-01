@@ -24,7 +24,13 @@ export interface StaticServer {
 export async function serveStatic(folder: string, port = 0): Promise<StaticServer> {
   const root = resolve(folder);
   const server: Server = createServer(async (request, response) => {
-    const path = decodeURIComponent(new URL(request.url ?? "/", "http://x").pathname);
+    let path: string;
+    try {
+      path = decodeURIComponent(new URL(request.url ?? "/", "http://x").pathname);
+    } catch {
+      response.writeHead(400).end("bad request"); // malformed escape such as "%E0%A4%A"
+      return;
+    }
     let file = resolve(join(root, path));
     // Refuse anything that resolves outside the served folder ("/../../etc/passwd").
     if (file !== root && !file.startsWith(root + sep)) {

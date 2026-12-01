@@ -17,7 +17,13 @@ export interface ReportInput {
   top?: number;
 }
 
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+/** Text from the scanned site goes to a terminal: drop control characters (escape codes). */
+export function printable(text: string): string {
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: matching control characters is the point
+  return text.replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, "\u2400");
+}
 
 export function renderSummary(input: ReportInput): string {
   const { result, issues, summary } = input;
@@ -50,7 +56,7 @@ export function renderSummary(input: ReportInput): string {
         : "best practice";
     const first = issue.occurrences[0];
     lines.push(
-      `  ${(issue.impact ?? "-").padEnd(8)}  ${issue.ruleId.padEnd(18)} ${where.padEnd(10)} ${plural(
+      `  ${(issue.impact ?? "-").padEnd(8)}  ${issue.ruleId.padEnd(18)} ${where.padEnd(14)} ${plural(
         issue.pages,
         "page",
       ).padEnd(8)} ${String(issue.occurrences.length).padStart(3)}×  ${issue.help}`,
@@ -69,7 +75,7 @@ export function renderSummary(input: ReportInput): string {
   lines.push(
     "Automated checks find only part of WCAG 2.2; keyboard use, meaning and many criteria still need a person.",
   );
-  return `${lines.join("\n")}\n`;
+  return `${lines.map(printable).join("\n")}\n`;
 }
 
 /** A stable, documented JSON shape for CI and other tools. */

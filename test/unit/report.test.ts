@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { ScanResult } from "../../src/crawl/crawler.ts";
 import { groupFindings } from "../../src/group.ts";
 import type { Finding } from "../../src/model.ts";
-import { renderSummary, toJson } from "../../src/report.ts";
+import { printable, renderSummary, toJson } from "../../src/report.ts";
 
 const base: Finding = {
   ruleId: "image-alt",
@@ -73,7 +73,7 @@ describe("renderSummary", () => {
 
   it("lists issues with WCAG criterion, first location and state", () => {
     expect(text).toContain(
-      "critical  image-alt          1.1.1 A    1 page     1×  Images must have alternative text",
+      "critical  image-alt          1.1.1 A        1 page     1×  Images must have alternative text",
     );
     expect(text).toContain("http://shop.test/  .sale  [toggle: Menu]");
   });
@@ -86,6 +86,12 @@ describe("renderSummary", () => {
   it("caps the list", () => {
     const short = renderSummary({ version: "0.1.0", result, issues, top: 1 });
     expect(short).toContain("… and 1 more (remedia11y issues)");
+  });
+});
+
+describe("printable", () => {
+  it("replaces control characters from the site but keeps newlines", () => {
+    expect(printable("Menu\u001b[31m red\nnext")).toBe("Menu\u2400[31m red\nnext");
   });
 });
 

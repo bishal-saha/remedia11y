@@ -126,6 +126,35 @@ describe("Register lifecycle", () => {
     );
   });
 
+  it("remembers locations across partial scans before saying an issue has gone", () => {
+    const register = new Register(":memory:");
+    record(register, scan(["a", "b"], [finding("a"), finding("b")]));
+    // Partial scan: only "a" visited, still broken there.
+    record(register, scan(["a"], [finding("a")]));
+    // Partial scan: only "a" visited, fixed there. "b" has not been checked since scan 1.
+    expect(record(register, scan(["a"], []))).toMatchObject({ gone: 0 });
+    expect(statuses(register)).toEqual({ "image-alt": "open" });
+    // A scan that re-checks both places finds it fixed everywhere.
+    expect(record(register, scan(["a", "b"], []))).toMatchObject({ gone: 1 });
+  });
+
+  it("counts locations afresh after an issue is reopened", () => {
+    const register = new Register(":memory:");
+    record(register, scan(["a", "b"], [finding("a"), finding("b")]));
+    record(register, scan(["a", "b"], []));
+    record(register, scan(["a"], [finding("a")]));
+    // Reopened on "a" only; "b" was checked clean when it went away, so it no longer counts.
+    expect(record(register, scan(["a"], []))).toMatchObject({ gone: 1 });
+  });
+
+  it("takes the example page and target from one real occurrence", () => {
+    const register = new Register(":memory:");
+    const b = finding("b", { target: [".b-only"] });
+    record(register, scan(["a", "b"], [finding("a", { target: [".z-target"] }), b]));
+    const [issue] = register.listIssues();
+    expect([issue?.examplePage, issue?.exampleTarget]).toEqual([`${SITE}a`, ".z-target"]);
+  });
+
   it("keeps sites apart in one register file", () => {
     const register = new Register(":memory:");
     record(register, scan([""], [finding("")]));

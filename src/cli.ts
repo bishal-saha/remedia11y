@@ -12,7 +12,7 @@ import { ConfigError, loadConfig } from "./config.ts";
 import { groupFindings } from "./group.ts";
 import { VERSION } from "./index.ts";
 import { type IssueStatus, Register } from "./register.ts";
-import { renderSummary, toJson } from "./report.ts";
+import { plural, printable, renderSummary, toJson } from "./report.ts";
 
 export const EXIT = { clean: 0, issues: 1, incomplete: 2, error: 3 } as const;
 const DEFAULT_CONFIG = "remedia11y.config.json";
@@ -50,21 +50,34 @@ async function scanCommand(url: string | undefined, options: ScanOptions): Promi
   const result = await crawl(config, log === undefined ? {} : { log });
   const issues = groupFindings(result.findings);
 
+  // A failure to store or to write JSON must not throw away a finished crawl: report it, carry on.
+  let failed = false;
   let summary: ReturnType<Register["recordScan"]> | undefined;
   if (options.store) {
-    mkdirSync(dirname(options.db), { recursive: true });
-    const register = new Register(options.db);
     try {
-      summary = register.recordScan(result, issues);
-    } finally {
-      register.close();
+      mkdirSync(dirname(options.db), { recursive: true });
+      const register = new Register(options.db);
+      try {
+        summary = register.recordScan(result, issues);
+      } finally {
+        register.close();
+      }
+    } catch (error) {
+      console.error(`could not update the register ${options.db}: ${String(error)}`);
+      failed = true;
     }
   }
   const report = { version: VERSION, result, issues, ...(summary ? { summary } : {}) };
   process.stdout.write(renderSummary(report));
   if (options.json !== undefined) {
-    writeFileSync(options.json, `${JSON.stringify(toJson(report), null, 2)}\n`);
+    try {
+      writeFileSync(options.json, `${JSON.stringify(toJson(report), null, 2)}\n`);
+    } catch (error) {
+      console.error(`could not write ${options.json}: ${String(error)}`);
+      failed = true;
+    }
   }
+  if (failed) return EXIT.error;
   if (!result.complete) return EXIT.incomplete;
   return issues.length > 0 ? EXIT.issues : EXIT.clean;
 }
@@ -83,13 +96,17 @@ function issuesCommand(options: { db: string; status?: IssueStatus; csv?: boolea
     }
     const rows = register.listIssues(filter);
     for (const row of rows) {
-      process.stdout.write(
-        `${row.status.padEnd(9)} ${(row.impact ?? "-").padEnd(9)} ${row.ruleId.padEnd(18)} ${String(
-          row.pages,
-        ).padStart(3)} pages  ${row.fingerprint}  ${row.examplePage}\n`,
-      );
+      const columns = [
+        row.status.padEnd(9),
+        (row.impact ?? "-").padEnd(9),
+        row.ruleId.padEnd(18),
+        plural(row.pages, "page").padEnd(9),
+        row.fingerprint,
+        row.examplePage,
+      ];
+      process.stdout.write(`${printable(columns.join(" "))}\n`);
     }
-    process.stdout.write(`${rows.length} issue${rows.length === 1 ? "" : "s"}\n`);
+    process.stdout.write(`${plural(rows.length, "issue")}\n`);
     return EXIT.clean;
   } finally {
     register.close();

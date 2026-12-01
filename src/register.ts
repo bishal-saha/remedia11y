@@ -3,9 +3,10 @@
  * what is new, what is still open and what has gone. Built on node:sqlite (no native module).
  *
  * Lifecycle: new → open; not found again → gone; found again after gone → reopened.
- * An issue is only marked gone when every page + state where it was last seen was scanned again
- * successfully in this scan. A page that failed, a limit that was hit or a state that was not
- * opened can therefore never make an issue look fixed.
+ * An issue is only marked gone when every page + state where it has been seen since it became
+ * active (first seen, or reopened) was scanned again successfully in this scan, and it was not
+ * found. A failed page, a hit limit, an unopened state or a smaller crawl, in this scan or any
+ * earlier one, can therefore never make an issue look fixed.
  */
 import { DatabaseSync } from "node:sqlite";
 import type { ScanResult } from "./crawl/crawler.ts";
@@ -71,6 +72,8 @@ CREATE TABLE issues (
   status TEXT NOT NULL CHECK (status IN ('open', 'gone', 'reopened')),
   first_seen_scan INTEGER NOT NULL REFERENCES scans(id),
   last_seen_scan INTEGER NOT NULL REFERENCES scans(id),
+  -- scan where the issue was first seen or last reopened; locations count from here
+  active_since_scan INTEGER NOT NULL REFERENCES scans(id),
   UNIQUE (site, fingerprint)
 );
 CREATE TABLE occurrences (
@@ -93,7 +96,8 @@ export class Register {
   /** path ":memory:" gives a throwaway register (tests). */
   constructor(path: string) {
     this.#db = new DatabaseSync(path);
-    this.#db.exec("PRAGMA foreign_keys = ON");
+    // Two scans writing at once: wait up to 5 s for the other instead of failing at once.
+    this.#db.exec("PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON");
     this.#migrate();
   }
 
@@ -146,11 +150,13 @@ export class Register {
       const find = db.prepare("SELECT id, status FROM issues WHERE site = ? AND fingerprint = ?");
       const insert = db.prepare(
         `INSERT INTO issues (fingerprint, site, rule_id, impact, wcag, help, help_url, status,
-                             first_seen_scan, last_seen_scan)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)`,
+                             first_seen_scan, last_seen_scan, active_since_scan)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?)`,
       );
       const update = db.prepare(
-        "UPDATE issues SET status = ?, impact = ?, last_seen_scan = ? WHERE id = ?",
+        `UPDATE issues SET status = ?, impact = ?, last_seen_scan = ?,
+                active_since_scan = CASE WHEN ? THEN ? ELSE active_since_scan END
+         WHERE id = ?`,
       );
       const addOccurrence = db.prepare(
         `INSERT INTO occurrences (scan_id, issue_id, page_url, state, target, ancestry, html, summary)
@@ -173,6 +179,7 @@ export class Register {
             issue.helpUrl,
             scanId,
             scanId,
+            scanId,
           );
           issueId = Number(row.lastInsertRowid);
           summary.newIssues++;
@@ -182,7 +189,7 @@ export class Register {
           const status: IssueStatus = wasGone ? "reopened" : existing.status;
           if (wasGone) summary.reopened++;
           else summary.stillOpen++;
-          update.run(status, issue.impact, scanId, issueId);
+          update.run(status, issue.impact, scanId, wasGone ? 1 : 0, scanId, issueId);
         }
         for (const o of issue.occurrences) {
           addOccurrence.run(
@@ -198,14 +205,15 @@ export class Register {
         }
       }
 
-      // Not seen in this scan, and every place it was last seen was re-scanned: it has gone.
+      // Not seen in this scan, and every place it has been seen since it became active was
+      // re-scanned in this scan: it has gone.
       const gone = db
         .prepare(
           `UPDATE issues SET status = 'gone'
            WHERE site = ? AND status != 'gone' AND last_seen_scan != ?
              AND NOT EXISTS (
                SELECT 1 FROM occurrences o
-               WHERE o.issue_id = issues.id AND o.scan_id = issues.last_seen_scan
+               WHERE o.issue_id = issues.id AND o.scan_id >= issues.active_since_scan
                  AND NOT EXISTS (
                    SELECT 1 FROM scanned_states s
                    WHERE s.scan_id = ? AND s.page_url = o.page_url AND s.state = o.state))`,
@@ -225,9 +233,12 @@ export class Register {
     const rows = this.#db
       .prepare(
         `SELECT i.*, COUNT(o.id) AS occurrences, COUNT(DISTINCT o.page_url) AS pages,
-                MIN(o.page_url) AS example_page, MIN(o.target) AS example_target
+                ex.page_url AS example_page, ex.target AS example_target
          FROM issues i
          JOIN occurrences o ON o.issue_id = i.id AND o.scan_id = i.last_seen_scan
+         -- one real occurrence as the example, so page and target always belong together
+         JOIN occurrences ex ON ex.id = (SELECT MIN(id) FROM occurrences
+                                         WHERE issue_id = i.id AND scan_id = i.last_seen_scan)
          WHERE (?1 IS NULL OR i.status = ?1) AND (?2 IS NULL OR i.site = ?2)
          GROUP BY i.id
          ORDER BY CASE i.impact WHEN 'critical' THEN 4 WHEN 'serious' THEN 3

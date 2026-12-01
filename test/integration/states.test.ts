@@ -25,6 +25,10 @@ const FIXTURE = `
     <button type="submit" aria-haspopup="dialog">Pay now</button>
     <button type="button" data-r11y-state aria-label="Show password"></button>
   </form>
+  <form id="newsletter"></form>
+  <button form="newsletter" aria-haspopup="dialog">Subscribe (submits from outside)</button>
+  <input type="image" aria-haspopup="dialog" alt="Image submit">
+  <button aria-expanded="false" aria-label="Escape\u001b[31m code"></button>
   <div class="row"><button aria-expanded="false">More</button></div>
   <div class="row"><button aria-expanded="false">More</button></div>`;
 
@@ -37,6 +41,7 @@ describe("discoverToggles", () => {
       "Size guide",
       "Join the newsletter",
       "Show password",
+      "Escape [31m code",
       "More",
       "More",
     ]);

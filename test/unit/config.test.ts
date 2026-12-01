@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { ConfigError, loadConfig, parseConfig } from "../../src/config.ts";
+import { ConfigError, DEFAULT_EXCLUDE, loadConfig, parseConfig } from "../../src/config.ts";
 
 describe("parseConfig", () => {
   it("fills every default from a bare URL", () => {
@@ -16,8 +16,9 @@ describe("parseConfig", () => {
       autoStates: true,
       maxStatesPerPage: 10,
       journeys: [],
-      exclude: [],
+      exclude: DEFAULT_EXCLUDE,
     });
+    expect(DEFAULT_EXCLUDE).toContain("logout");
   });
 
   it("accepts journeys made of the four step kinds", () => {
@@ -55,6 +56,19 @@ describe("parseConfig", () => {
       expect(message).toContain("journeys.0.name");
       expect(message).toContain("journeys.0.path");
     }
+  });
+
+  it("refuses journey paths that a browser would read as another host", () => {
+    for (const path of ["//evil.example/login", "/\\evil.example/login", "/\\/evil.example"]) {
+      const journey = { name: "j", path, steps: [{ click: "#go" }] };
+      expect(() => parseConfig({ url: "http://a.test/", journeys: [journey] }), path).toThrow(
+        /journeys\.0\.path: must be a path on the scanned site/,
+      );
+    }
+  });
+
+  it("lets a config replace the default exclude list", () => {
+    expect(parseConfig({ url: "http://a.test/", exclude: [] }).exclude).toEqual([]);
   });
 
   it("rejects unknown keys so typos are caught", () => {

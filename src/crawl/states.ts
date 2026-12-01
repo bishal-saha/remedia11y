@@ -50,11 +50,16 @@ export async function discoverToggles(page: Page, limit: number): Promise<Toggle
       const box = el.getBoundingClientRect();
       return box.width > 0 && box.height > 0 && getComputedStyle(el).visibility !== "hidden";
     };
+    /** Anything that could submit or reset a form, even from outside it (form="id"). */
+    const formControl = (el: Element) =>
+      el.closest("form") !== null ||
+      ((el instanceof HTMLButtonElement || el instanceof HTMLInputElement) && el.form !== null) ||
+      el.matches("input[type=submit], input[type=image], input[type=reset], [type=submit]");
     return elements
       .filter((el) => {
         if (el.hasAttribute("data-r11y-state")) return visible(el);
-        if (el.closest("a[href]") || el.closest("form")) return false;
-        if (el.matches("[type=submit], [disabled], [aria-disabled='true']")) return false;
+        if (el.closest("a[href]") || formControl(el)) return false;
+        if (el.matches("[disabled], [aria-disabled='true']")) return false;
         return visible(el);
       })
       .map((el) => ({
@@ -65,6 +70,9 @@ export async function discoverToggles(page: Page, limit: number): Promise<Toggle
           el.getAttribute("title") ||
           el.tagName.toLowerCase()
         )
+          // Names come from the site: drop control characters (terminal escape codes).
+          // biome-ignore lint/suspicious/noControlCharactersInRegex: matching them is the point
+          .replace(/[\u0000-\u001f\u007f]/g, " ")
           .replace(/\s+/g, " ")
           .trim()
           .slice(0, 60),

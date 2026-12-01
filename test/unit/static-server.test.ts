@@ -36,4 +36,9 @@ describe("serveStatic", () => {
     // An encoded slash survives URL parsing and becomes "../" only after decoding: refused.
     expect((await rawGet("/..%2f..%2fpackage.json")).status).toBe(403);
   });
+
+  it("answers 400 to a malformed escape instead of crashing", async () => {
+    expect((await rawGet("/%E0%A4%A")).status).toBe(400);
+    expect((await rawGet("/")).status).toBe(200);
+  });
 });

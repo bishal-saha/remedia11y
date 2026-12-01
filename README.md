@@ -16,7 +16,10 @@ Source mapping, fixes and pull requests come in later phases.
 - **Checks every page and state with axe-core 4.14** for WCAG 2.0, 2.1 and 2.2 at levels A and
   AA, including WCAG 2.2 target size (2.5.8), which axe ships switched off.
 - **Groups** the same root cause across pages into one issue (the same broken footer link on
-  every page is one thing to fix).
+  every page is one thing to fix). Grouping uses the element's structural path and markup, so
+  identical sibling elements (cards in a grid) are one issue: usually right, because one template
+  makes them all. Phase 3 adds the source file and line, which will split the rare case of
+  hand-written look-alikes.
 - **Keeps an issue register** (SQLite) across scans: new, still open, gone, reopened. An issue is
   only marked gone when every page and state where it was last seen was scanned again.
 - Prints a summary, writes JSON (`--json`) and exports the register as CSV.
@@ -43,10 +46,17 @@ Exit codes: `0` no issues, `1` issues found, `2` scan incomplete (a page or stat
 
 ## Safety
 
-- Stays on the start URL's origin; follows `<a href>` links only; never submits forms on its own.
+- Stays on the start URL's origin, including scripted journeys and anything a click or redirect
+  leads to; follows `<a href>` links only; never submits forms on its own.
+- Skips links containing `logout`, `signout`, `delete`, `remove` or `unsubscribe` (and spellings
+  with a hyphen) unless your config sets its own `exclude` list.
+- Every page and every state runs in its own browser context with a time budget, so cookies set
+  by one click never change the next scan, and a hung page cannot stall the run.
 - Automatic state exploration clicks only disclosure-style controls (`aria-expanded="false"`,
-  `aria-haspopup`, `<summary>`, or anything you mark `data-r11y-state`). Never links, submit buttons
-  or controls inside a form. Anything else must be a journey you write.
+  `aria-haspopup`, `<summary>`, or anything you mark `data-r11y-state`). Never links, submit or
+  reset buttons, or controls that belong to a form (inside it or linked with `form="…"`). Anything
+  else must be a journey you write. A disclosure button can still run any script the site attaches
+  to it, so scan a test or staging site when you can.
 - Scan only sites you own or have permission to test.
 
 ## What automated testing cannot tell you

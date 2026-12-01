@@ -12,10 +12,35 @@ const Step = z.union([
   z.strictObject({ waitFor: selector }),
 ]);
 
+/**
+ * A path on the scanned site. "//other.site/x" and "/\\other.site" also start with "/", but a
+ * browser reads them as another host, so the path must resolve to the same origin as a test URL.
+ */
+const sitePath = z
+  .string()
+  .startsWith("/")
+  .refine((path) => new URL(path, "http://scanned.invalid/").origin === "http://scanned.invalid", {
+    message: "must be a path on the scanned site, not another host",
+  });
+
+/**
+ * Links the crawler skips unless the config sets its own list: following them could change data
+ * or end a logged-in session. Substring match on the full URL.
+ */
+export const DEFAULT_EXCLUDE = [
+  "logout",
+  "log-out",
+  "signout",
+  "sign-out",
+  "delete",
+  "remove",
+  "unsubscribe",
+];
+
 const Journey = z.strictObject({
   name: z.string().min(1),
   /** Path on the scanned site, starting with "/". */
-  path: z.string().startsWith("/"),
+  path: sitePath,
   steps: z.array(Step).min(1),
 });
 
@@ -33,8 +58,8 @@ export const ScanConfigSchema = z.strictObject({
   autoStates: z.boolean().default(true),
   maxStatesPerPage: z.int().min(0).max(100).default(10),
   journeys: z.array(Journey).default([]),
-  /** URLs containing any of these substrings are not crawled. */
-  exclude: z.array(z.string().min(1)).default([]),
+  /** URLs containing any of these substrings are not crawled (replaces DEFAULT_EXCLUDE). */
+  exclude: z.array(z.string().min(1)).default(DEFAULT_EXCLUDE),
 });
 
 export type ScanConfig = z.infer<typeof ScanConfigSchema>;
