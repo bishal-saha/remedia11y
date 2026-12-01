@@ -84,9 +84,15 @@ describe("crawl with interactive states", () => {
       "toggle: Menu",
       "toggle: Size guide",
       "toggle: Join the newsletter",
+      "viewport: 320px",
     ]);
     const contact = result.pages.find((p) => p.url.endsWith("/contact.html"));
-    expect(contact?.states).toEqual(["default", "toggle: Menu", "journey: contact form errors"]);
+    expect(contact?.states).toEqual([
+      "default",
+      "toggle: Menu",
+      "viewport: 320px",
+      "journey: contact form errors",
+    ]);
     expect(result.complete).toBe(true);
 
     const inState = (state: string) =>

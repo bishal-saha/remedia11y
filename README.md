@@ -3,10 +3,11 @@
 Finds accessibility (WCAG 2.2) issues in a running web app, traces each one to the source code that
 produced it, proposes a verified fix and opens a pull request. No overlays, no compliance claims.
 
-**Status:** phase 1 of 8. What works today: scanning, interactive states and the issue register.
-Source mapping, fixes and pull requests come in later phases.
+**Status:** phase 2 of 8. What works today: scanning, interactive states, axe plus five checks
+of remedia11y's own, and the issue register. Source mapping, fixes and pull requests come in later
+phases.
 
-## What phase 1 does
+## What it does
 
 - **Crawls one site** from a start URL, following same-origin links only, one page at a time.
 - **Opens interactive states**: menus, disclosures (`<details>`) and dialog triggers are clicked
@@ -15,6 +16,22 @@ Source mapping, fixes and pull requests come in later phases.
   submitted with errors.
 - **Checks every page and state with axe-core 4.14** for WCAG 2.0, 2.1 and 2.2 at levels A and
   AA, including WCAG 2.2 target size (2.5.8), which axe ships switched off.
+- **Runs five checks axe cannot**, because they need a keyboard, a screenshot or another window
+  size. They run in every page state, after axe, and report like any other rule (ids `r11y-*`):
+
+  | Rule | WCAG | How |
+  |---|---|---|
+  | `r11y-keyboard` | 2.1.1 A | Tabs through the page; reports things with a button-like role, an `onclick` or a pointer cursor plus a click handler that Tab never reaches. Elements with `tabindex="-1"` are left alone (roving focus in tabs, menus, grids). |
+  | `r11y-no-keyboard-trap` | 2.1.2 A | Focus that goes round a loop without reaching the end of the page, and that Shift+Tab and Escape cannot get out of. A modal that closes on Escape passes. |
+  | `r11y-focus-visible` | 2.4.7 AA | At every Tab stop: screenshot, blur, screenshot. Nothing visibly changed (or the element is off-screen) = no visible focus. |
+  | `r11y-focus-not-obscured` | 2.4.11 AA | At every Tab stop: nine points over the element; if something else (sticky header, cookie banner) is on top at all nine, it is completely hidden. Partly hidden passes (that is 2.4.12, AAA). |
+  | `r11y-reflow` | 1.4.10 AA | Each page again in a 320×256 window (state `viewport: 320px`); if it scrolls sideways, the outermost elements sticking out. Tables, code, maps, video, fixed-position content and anything inside its own scroll box are exempt. |
+
+  Switch any of them off in the config: `"checks": { "reflow": false }`. `maxTabStops`
+  (default 200) bounds the keyboard walk. These checks press Tab, Shift+Tab and Escape, never
+  click, and never write to the page. They can miss problems (a focus ring is judged present if
+  anything on screen changes, so a page with a running animation passes), and they cannot judge
+  focus order or what happens inside iframes.
 - **Groups** the same root cause across pages into one issue (the same broken footer link on
   every page is one thing to fix). Grouping uses the element's structural path and markup, so
   identical sibling elements (cards in a grid) are one issue: usually right, because one template

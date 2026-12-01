@@ -16,9 +16,24 @@ describe("parseConfig", () => {
       autoStates: true,
       maxStatesPerPage: 10,
       journeys: [],
+      checks: { keyboard: true, focusVisible: true, focusNotObscured: true, reflow: true },
+      maxTabStops: 200,
       exclude: DEFAULT_EXCLUDE,
     });
     expect(DEFAULT_EXCLUDE).toContain("logout");
+  });
+
+  it("switches single custom checks off and keeps the others on", () => {
+    const config = parseConfig({ url: "http://localhost/", checks: { reflow: false } });
+    expect(config.checks).toEqual({
+      keyboard: true,
+      focusVisible: true,
+      focusNotObscured: true,
+      reflow: false,
+    });
+    expect(() => parseConfig({ url: "http://localhost/", checks: { contrast: true } })).toThrow(
+      /checks/,
+    );
   });
 
   it("accepts journeys made of the four step kinds", () => {

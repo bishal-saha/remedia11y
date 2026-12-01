@@ -58,6 +58,17 @@ export const ScanConfigSchema = z.strictObject({
   autoStates: z.boolean().default(true),
   maxStatesPerPage: z.int().min(0).max(100).default(10),
   journeys: z.array(Journey).default([]),
+  /** remedia11y's own checks (phase 2), each on unless switched off. */
+  checks: z
+    .strictObject({
+      keyboard: z.boolean().default(true),
+      focusVisible: z.boolean().default(true),
+      focusNotObscured: z.boolean().default(true),
+      reflow: z.boolean().default(true),
+    })
+    .default({ keyboard: true, focusVisible: true, focusNotObscured: true, reflow: true }),
+  /** Most Tab presses per page state in the keyboard walk. */
+  maxTabStops: z.int().min(1).max(2_000).default(200),
   /** URLs containing any of these substrings are not crawled (replaces DEFAULT_EXCLUDE). */
   exclude: z.array(z.string().min(1)).default(DEFAULT_EXCLUDE),
 });

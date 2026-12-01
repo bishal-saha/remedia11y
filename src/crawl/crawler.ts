@@ -5,6 +5,7 @@
  */
 import { setTimeout as sleep } from "node:timers/promises";
 import { type Browser, chromium, type Page } from "playwright";
+import { checkReflow, REFLOW_VIEWPORT, runCustomChecks } from "../checks/index.ts";
 import type { Journey, ScanConfig } from "../config.ts";
 import { runAxe } from "../engine/axe.ts";
 import { normaliseSelector } from "../group.ts";
@@ -67,6 +68,9 @@ export async function crawl(config: ScanConfig, options: CrawlOptions = {}): Pro
         log(`  ${scan.toggles.length} interactive state(s)`);
         findings.push(...(await scanToggles(tabs, scan, startUrl)));
       }
+      if (config.checks.reflow && scan.record.status === "scanned") {
+        findings.push(...(await scanReflow(tabs, scan.record, startUrl)));
+      }
       if (next.depth >= config.maxDepth) continue;
       for (const link of scan.links) {
         if (seen.has(link)) continue;
@@ -110,9 +114,13 @@ interface Tabs {
  * Run body in a new tab in its own browser context, within a time budget (load + checks + clicks).
  * Closing the context ends anything still running in it, including a hung page script.
  */
-async function inTab<T>(tabs: Tabs, body: (page: Page) => Promise<T>): Promise<T> {
+async function inTab<T>(
+  tabs: Tabs,
+  body: (page: Page) => Promise<T>,
+  viewport = tabs.config.viewport,
+): Promise<T> {
   const { browser, config } = tabs;
-  const context = await browser.newContext({ viewport: config.viewport });
+  const context = await browser.newContext({ viewport });
   const budgetMs = config.timeoutMs * 4;
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<never>((_, reject) => {
@@ -151,6 +159,8 @@ async function scanPage(
       );
       const links = resolveLinks(hrefs, page.url(), startUrl, config.exclude);
       const toggles = config.autoStates ? await discoverToggles(page, config.maxStatesPerPage) : [];
+      // Last: the keyboard walk presses keys and moves focus.
+      findings.push(...(await runCustomChecks(page, { pageUrl: url, state: "default" }, config)));
       return { record, links, toggles, findings };
     });
   } catch (error) {
@@ -206,7 +216,8 @@ async function scanToggles(tabs: Tabs, scan: PageScan, startUrl: string): Promis
       if (normaliseUrl(page.url()) !== record.url || !sameOrigin(page.url(), startUrl)) {
         throw new Error(`the click navigated to ${page.url()}`);
       }
-      const found = await runAxe(page, { pageUrl: record.url, state });
+      const ctx = { pageUrl: record.url, state };
+      const found = [...(await runAxe(page, ctx)), ...(await runCustomChecks(page, ctx, config))];
       added.push(...onlyNew(found, [...scan.findings, ...added]));
     });
   }
@@ -245,7 +256,8 @@ async function scanJourney(
     await runJourney(page, journey, config.timeoutMs);
     if (!sameOrigin(page.url(), startUrl))
       throw new Error(`the journey left the site: ${page.url()}`);
-    const found = await runAxe(page, { pageUrl: url, state });
+    const ctx = { pageUrl: url, state };
+    const found = [...(await runAxe(page, ctx)), ...(await runCustomChecks(page, ctx, config))];
     added = onlyNew(
       found,
       known.filter((f) => f.pageUrl === url),
@@ -260,12 +272,35 @@ async function inState(
   record: PageRecord,
   state: string,
   body: (page: Page) => Promise<void>,
+  viewport = tabs.config.viewport,
 ): Promise<void> {
   if (tabs.config.delayMs > 0) await sleep(tabs.config.delayMs);
   try {
-    await inTab(tabs, body);
+    await inTab(tabs, body, viewport);
     record.states.push(state);
   } catch (error) {
     record.stateErrors.push(`${state}: ${firstLine(error)}`);
   }
+}
+
+export const REFLOW_STATE = `viewport: ${REFLOW_VIEWPORT.width}px`;
+
+/** 1.4.10: the page again, in a 320 CSS px wide window, in its own tab. */
+async function scanReflow(tabs: Tabs, record: PageRecord, startUrl: string): Promise<Finding[]> {
+  const { config } = tabs;
+  let found: Finding[] = [];
+  await inState(
+    tabs,
+    record,
+    REFLOW_STATE,
+    async (page) => {
+      await page.goto(record.url, { waitUntil: "load", timeout: config.timeoutMs });
+      if (!sameOrigin(page.url(), startUrl)) {
+        throw new Error(`redirected off the site to ${page.url()}`);
+      }
+      found = await checkReflow(page, { pageUrl: record.url, state: REFLOW_STATE });
+    },
+    REFLOW_VIEWPORT,
+  );
+  return found;
 }

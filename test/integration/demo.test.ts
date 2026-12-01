@@ -1,6 +1,7 @@
 /**
- * Phase-1 acceptance: a full scan of the Kestrel demo shop finds exactly the seeded issues,
- * in exactly the states they live in, grouped into exactly the expected number of issues.
+ * Acceptance (phases 1 and 2): a full scan of the Kestrel demo shop finds exactly the seeded issues,
+ * axe's and remedia11y's own, in exactly the states they live in, grouped into exactly the expected
+ * number of issues.
  */
 import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -38,6 +39,8 @@ describe("full scan of the Kestrel demo shop", () => {
       ["/contact.html", "scanned", []],
     ]);
     expect(result.complete).toBe(true);
+    // Every page is also checked for reflow in a 320 px window.
+    expect(result.pages.every((p) => p.states.includes("viewport: 320px"))).toBe(true);
   });
 
   it("finds exactly the seeded occurrences", () => {
