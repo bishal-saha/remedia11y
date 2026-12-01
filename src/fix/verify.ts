@@ -1,0 +1,138 @@
+/**
+ * The verifier: compare one page state before and after a fix, and say whether the fix may stay.
+ *
+ * All four must hold:
+ * 1. The issue is gone: no finding with its loose fingerprint is left in the state.
+ * 2. Nothing new: no other finding appears, and none becomes more frequent.
+ * 3. The accessibility tree changed only as allowed: not at all, or (for "element") only in
+ *    lines that name the fixed element (its text), e.g. `- generic: Save` → `- button "Save"`.
+ * 4. The screen changed only as allowed: no pixel outside the allowed boxes (the fixed elements,
+ *    measured before the fix, plus 3 px), compared with pixelmatch (anti-aliasing ignored).
+ *    A fix that moves anything else (a button that grew and pushed its neighbours) is rejected.
+ */
+import pixelmatch from "pixelmatch";
+import { PNG } from "pngjs";
+import { looseFingerprint } from "../group.ts";
+import type { Finding } from "../model.ts";
+import type { Allowance } from "./model.ts";
+import type { Box, StateCapture } from "./replay.ts";
+
+export interface Verdict {
+  ok: boolean;
+  /** Why it was rejected (empty when ok). */
+  reasons: string[];
+  /** What changed within the allowance, for the reviewer. */
+  notes: string[];
+}
+
+export interface VerifyTarget {
+  /** Loose fingerprint of the issue being fixed. */
+  loose: string;
+  ruleId: string;
+  /** The fixed element's visible text (for the tree check). */
+  text: string;
+}
+
+const MARGIN = 3;
+
+function counts(findings: readonly Finding[]): Map<string, { n: number; label: string }> {
+  const out = new Map<string, { n: number; label: string }>();
+  for (const f of findings) {
+    const key = looseFingerprint(f);
+    const entry = out.get(key);
+    if (entry) entry.n++;
+    else out.set(key, { n: 1, label: `${f.ruleId} on ${f.target.join(" ")}` });
+  }
+  return out;
+}
+
+/** Lines only in a, and lines only in b (as multisets). */
+export function lineDiff(a: string, b: string): { removed: string[]; added: string[] } {
+  const left = a.split("\n");
+  const right = b.split("\n");
+  const pool = new Map<string, number>();
+  for (const line of right) pool.set(line, (pool.get(line) ?? 0) + 1);
+  const removed: string[] = [];
+  for (const line of left) {
+    const n = pool.get(line) ?? 0;
+    if (n > 0) pool.set(line, n - 1);
+    else removed.push(line);
+  }
+  const added: string[] = [];
+  for (const [line, n] of pool) for (let i = 0; i < n; i++) added.push(line);
+  return { removed, added };
+}
+
+/** Changed pixels outside the boxes (and inside, for the notes). Different sizes → all changed. */
+export function pixelChanges(
+  before: Buffer,
+  after: Buffer,
+  boxes: readonly Box[],
+): { outside: number; inside: number; sizeChanged: boolean } {
+  const a = PNG.sync.read(before);
+  const b = PNG.sync.read(after);
+  if (a.width !== b.width || a.height !== b.height) {
+    return { outside: a.width * a.height, inside: 0, sizeChanged: true };
+  }
+  const mask = new Uint8Array(a.width * a.height);
+  for (const box of boxes) {
+    const x0 = Math.max(0, Math.floor(box.x - MARGIN));
+    const y0 = Math.max(0, Math.floor(box.y - MARGIN));
+    const x1 = Math.min(a.width, Math.ceil(box.x + box.width + MARGIN));
+    const y1 = Math.min(a.height, Math.ceil(box.y + box.height + MARGIN));
+    for (let y = y0; y < y1; y++) mask.fill(1, y * a.width + x0, y * a.width + x1);
+  }
+  const total = pixelmatch(a.data, b.data, null, a.width, a.height, { threshold: 0.1 });
+  const outside =
+    boxes.length === 0
+      ? total
+      : pixelmatch(a.data, b.data, null, a.width, a.height, { threshold: 0.1, ignoreMask: mask });
+  return { outside, inside: total - outside, sizeChanged: false };
+}
+
+export function compareStates(
+  before: StateCapture,
+  after: StateCapture,
+  target: VerifyTarget,
+  allow: { pixels: Allowance; tree: Allowance },
+): Verdict {
+  const reasons: string[] = [];
+  const notes: string[] = [];
+
+  // 1 and 2: findings.
+  const was = counts(before.findings);
+  const now = counts(after.findings);
+  if (now.has(target.loose)) reasons.push(`the issue is still there (${target.ruleId})`);
+  for (const [key, { n, label }] of now) {
+    if (key === target.loose) continue;
+    const old = was.get(key)?.n ?? 0;
+    if (n > old) reasons.push(`new problem: ${label}${old > 0 ? ` (${old} → ${n})` : ""}`);
+  }
+
+  // 3: accessibility tree.
+  const { removed, added } = lineDiff(before.aria, after.aria);
+  const changed = [...removed, ...added];
+  if (changed.length > 0) {
+    const text = target.text.trim();
+    const aboutElement = (line: string) => text !== "" && line.includes(text);
+    if (allow.tree === "none" || !changed.every(aboutElement)) {
+      const sample = changed.find((line) => !aboutElement(line)) ?? changed[0] ?? "";
+      reasons.push(`the accessibility tree changed elsewhere: ${sample.trim()}`);
+    } else {
+      notes.push(
+        `tree: ${removed.map((l) => l.trim()).join(" | ")} → ${added.map((l) => l.trim()).join(" | ")}`,
+      );
+    }
+  }
+
+  // 4: pixels.
+  const boxes = allow.pixels === "element" ? before.boxes : [];
+  const pixels = pixelChanges(before.shot, after.shot, boxes);
+  if (pixels.sizeChanged) reasons.push("the page changed size");
+  else if (pixels.outside > 0) {
+    reasons.push(`${pixels.outside} pixels changed outside the fixed element`);
+  }
+  if (pixels.inside > 0) notes.push(`${pixels.inside} pixels changed inside the fixed element`);
+
+  return { ok: reasons.length === 0, reasons, notes };
+}
