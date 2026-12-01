@@ -1,0 +1,26 @@
+{
+  "name": "remedia11y",
+  "version": "0.1.0",
+  "description": "Find WCAG issues in a running web app, map them to source, fix them with verified pull requests.",
+  "license": "MIT",
+  "author": "Bishal Saha",
+  "type": "module",
+  "engines": {
+    "node": ">=24.11"
+  },
+  "bin": {
+    "remedia11y": "./dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.4",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  }
+}
