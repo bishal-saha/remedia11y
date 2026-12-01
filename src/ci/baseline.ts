@@ -142,8 +142,7 @@ export function wasChecked(entry: BaselineEntry, pages: readonly PageRecord[]): 
   const scanned = new Map<string, PageRecord>();
   for (const page of pages) if (page.status === "scanned") scanned.set(pathOf(page.url), page);
   return entry.places.some((place) => {
-    const page = scanned.get(place.page);
-    return page !== undefined && page.states.includes(place.state);
+    return scanned.get(place.page)?.states.includes(place.state) ?? false;
   });
 }
 
