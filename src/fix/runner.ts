@@ -22,11 +22,13 @@ import { displayText, kindFor, rejectDraft, type TextDrafter } from "../llm/draf
 import { namePlacement } from "../llm/name-source.ts";
 import { Symbolicator } from "../mapper/stack.ts";
 import type { Finding } from "../model.ts";
+import { writeBundle } from "./bundle.ts";
 import { contrastColor, focusVisibleSelector, reflowMaxWidth } from "./codemods/css.ts";
 import { addLang, type CodemodResult, divToButton } from "./codemods/markup.ts";
 import { writeName } from "./codemods/text.ts";
 import { type CssContext, locateDeclaration } from "./css.ts";
 import { applyEdits, unifiedDiff, Workspace } from "./edits.ts";
+import type { Evidence } from "./evidence.ts";
 import type { FixOutcome, FixProposal, TextEdit } from "./model.ts";
 import { captureState, type StateCapture, withState } from "./replay.ts";
 import { riskyContext, triage } from "./triage.ts";
@@ -306,7 +308,15 @@ async function fixOne(issue: Issue, site: Site): Promise<FixOutcome> {
     const verdict = await tryProposal(issue, proposal, site, first);
     if (verdict.ok) {
       const patch = patchOf(proposal.edits, site.workspace);
-      return { kind: "verified", issue, proposal, patch, notes: verdict.notes };
+      return {
+        kind: "verified",
+        issue,
+        proposal,
+        patch,
+        notes: verdict.notes,
+        checked: verdict.checked ?? 0,
+        ...(verdict.evidence === undefined ? {} : { evidence: verdict.evidence }),
+      };
     }
     reasons.push(`${proposal.codemod}: ${verdict.reasons.join("; ")}`);
   }
@@ -388,6 +398,9 @@ function regionSelectors(issue: Issue, proposal: FixProposal, page: string): str
     .map((o) => o.target[0] as string);
 }
 
+/** A proposal's verdict, with what a reviewer will want to see when it passed. */
+type Tried = Verdict & { evidence?: Evidence; checked?: number };
+
 async function tryProposal(
   issue: Issue,
   proposal: FixProposal,
@@ -395,7 +408,7 @@ async function tryProposal(
   first: Finding,
   /** The fixed element's text after the fix, when the fix gives it one (a drafted name). */
   newText?: string,
-): Promise<Verdict> {
+): Promise<Tried> {
   const states = site.statesFor(issue);
   const befores = new Map<string, StateCapture>();
   try {
@@ -426,6 +439,7 @@ async function tryProposal(
   }
   try {
     const notes: string[] = [];
+    let evidence: Evidence | undefined;
     const text = newText ?? textOf(first.html);
     for (const key of states) {
       const before = befores.get(keyOf(key)) as StateCapture;
@@ -454,8 +468,23 @@ async function tryProposal(
         };
       }
       notes.push(...verdict.notes.map((n) => `${shortState(key)}: ${n}`));
+      if (evidence === undefined && key.pageUrl === first.pageUrl && key.state === first.state) {
+        evidence = {
+          page: key.pageUrl,
+          state: key.state,
+          before: before.shot,
+          after: after.shot,
+          boxes: before.boxes,
+        };
+      }
     }
-    return { ok: true, reasons: [], notes };
+    return {
+      ok: true,
+      reasons: [],
+      notes,
+      checked: states.length,
+      ...(evidence === undefined ? {} : { evidence }),
+    };
   } catch (error) {
     return {
       ok: false,
@@ -509,10 +538,10 @@ function writePatches(
   if (fixes.length === 0) return null;
   mkdirSync(dir, { recursive: true });
   for (const [i, fix] of fixes.entries()) {
-    writeFileSync(
-      join(dir, `${String(i + 1).padStart(2, "0")}-${fix.issue.ruleId}.patch`),
-      fix.patch,
-    );
+    const name = `${String(i + 1).padStart(2, "0")}-${fix.issue.ruleId}`;
+    writeFileSync(join(dir, `${name}.patch`), fix.patch);
+    // The same fix as an evidence bundle (patch, pictures, what was verified) for remedia11y pr.
+    writeBundle(dir, name, fix, resolve(workspace.root));
   }
   // All of them together, as one patch per file (edits in one file combined).
   writeFileSync(join(dir, "all.patch"), patchOf(combinedEdits(fixes), workspace));
@@ -770,6 +799,8 @@ async function draftOne(issue: Issue, site: Site, drafting: Drafting): Promise<F
     proposal,
     patch: patchOf(proposal.edits, site.workspace),
     notes: verdict.notes,
+    checked: verdict.checked ?? 0,
+    ...(verdict.evidence === undefined ? {} : { evidence: verdict.evidence }),
     draft: { text: words, reason: displayText(draft.reason), model: drafting.drafter.model },
   };
 }

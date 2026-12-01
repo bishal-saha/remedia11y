@@ -8,9 +8,11 @@ import { cpSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Browser, chromium } from "playwright";
+import { PNG } from "pngjs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadConfig } from "../../src/config.ts";
 import { crawl } from "../../src/crawl/crawler.ts";
+import { readBundles } from "../../src/fix/bundle.ts";
 import { Workspace } from "../../src/fix/edits.ts";
 import type { FixOutcome } from "../../src/fix/model.ts";
 import { captureState } from "../../src/fix/replay.ts";
@@ -89,6 +91,32 @@ describe("remedia11y fix on the Kestrel demo", () => {
     expect(all).toContain("+.promo { color: #767676; font-size: 16px; }");
     expect(all).toContain("+.buy:focus:not(:focus-visible) { outline: none; }");
     expect(all).toContain('+<html lang="en">');
+  });
+
+  it("writes an evidence bundle per verified fix: patch, meta, before/after pictures", () => {
+    const bundles = readBundles(run.patchDir as string);
+    expect(bundles.map((b) => b.name)).toEqual([
+      "01-color-contrast",
+      "02-color-contrast",
+      "03-html-has-lang",
+      "04-r11y-focus-visible",
+      "05-r11y-reflow",
+    ]);
+    const contrast = bundles[0] as (typeof bundles)[number];
+    expect(contrast.meta.wcag).toEqual(["1.4.3"]);
+    expect(contrast.meta.checked).toBeGreaterThan(1);
+    expect(contrast.meta.files).toEqual(["style.css"]);
+    expect(contrast.patch).toContain("--- a/style.css");
+    expect(contrast.meta.images).toBe(true);
+    const before = PNG.sync.read(contrast.before as Buffer);
+    const after = PNG.sync.read(contrast.after as Buffer);
+    expect([after.width, after.height]).toEqual([before.width, before.height]);
+    expect(before.width).toBeLessThanOrEqual(1200);
+    expect(Buffer.compare(before.data, after.data)).not.toBe(0);
+    // A lang attribute changes nothing on screen: no pictures.
+    const lang = bundles.find((b) => b.meta.ruleId === "html-has-lang");
+    expect(lang?.meta.images).toBe(false);
+    expect(lang?.before).toBeNull();
   });
 });
 

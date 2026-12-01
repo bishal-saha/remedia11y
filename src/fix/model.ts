@@ -3,6 +3,7 @@
  * whether they may stay. Nothing here touches files or pages.
  */
 import type { Issue } from "../group.ts";
+import type { Evidence } from "./evidence.ts";
 
 /** Replace [start, end) of a project file's text with `text`. Offsets are UTF-16 indexes. */
 export interface TextEdit {
@@ -56,6 +57,10 @@ export type FixOutcome =
       notes: string[];
       /** Set when the words were drafted by a model: a person must review them. */
       draft?: { text: string; reason: string; model: string };
+      /** Screenshots of the issue's own state before and after, for the reviewer. */
+      evidence?: Evidence;
+      /** How many page states the verifier checked. */
+      checked: number;
     }
   | { kind: "rejected"; issue: Issue; proposal: FixProposal; reasons: string[] }
   | ({ issue: Issue } & Skip);
