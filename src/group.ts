@@ -8,10 +8,23 @@
  * different markup apart (structure, tag, attribute names, stable classes).
  */
 import { createHash } from "node:crypto";
-import { type Finding, type Impact, impactRank, maxImpact, type WcagInfo } from "./model.ts";
+import {
+  type Finding,
+  type Impact,
+  impactRank,
+  maxImpact,
+  type SourceLocation,
+  type SourceMapping,
+  type WcagInfo,
+} from "./model.ts";
 
 export interface Issue {
+  /** Identity of the issue: structure + markup + (when known for sure) the source line to fix. */
   fingerprint: string;
+  /** The same without the source line: lets the register follow an issue when lines move. */
+  looseFingerprint: string;
+  /** Where to fix it, from the first occurrence (absent when not mapped). */
+  source?: SourceMapping;
   ruleId: string;
   impact: Impact | null;
   wcag: WcagInfo;
@@ -71,13 +84,38 @@ export function htmlSkeleton(html: string): string {
   return `<${tag} ${attrs.sort().join(" ")}>`.replace(" >", ">");
 }
 
-export function fingerprint(finding: Finding): string {
+/**
+ * The one source line a fix would change, when the mapping is sure of it: the element's own line
+ * (exact) or, for an element inside a library component, the project's call site (call-site).
+ * Heuristic guesses never change an issue's identity.
+ */
+export function fixLocation(source: SourceMapping | undefined): SourceLocation | null {
+  if (source === undefined) return null;
+  if (source.confidence === "exact") return source.host;
+  if (source.confidence === "call-site") return source.owners[0]?.at ?? null;
+  return null;
+}
+
+/** Phase 1's fingerprint: rule, structural path without positions, markup skeleton. */
+export function looseFingerprint(finding: Finding): string {
   const parts = [
     finding.ruleId,
     finding.ancestry.map(normaliseSelector).join(" >>> "),
     htmlSkeleton(finding.html),
   ];
   return createHash("sha256").update(parts.join("\n")).digest("hex").slice(0, 16);
+}
+
+/**
+ * The loose fingerprint plus file:line of the fix location. Two hand-written look-alikes on
+ * different lines become two issues; every copy a template line renders stays one. Columns are
+ * left out: they are the least stable part and add nothing a line does not.
+ */
+export function fingerprint(finding: Finding): string {
+  const loose = looseFingerprint(finding);
+  const at = fixLocation(finding.source);
+  if (at === null) return loose;
+  return createHash("sha256").update(`${loose}\n${at.file}:${at.line}`).digest("hex").slice(0, 16);
 }
 
 export function groupFindings(findings: readonly Finding[]): Issue[] {
@@ -93,6 +131,8 @@ export function groupFindings(findings: readonly Finding[]): Issue[] {
     const first = occurrences[0] as Finding;
     issues.push({
       fingerprint: print,
+      looseFingerprint: looseFingerprint(first),
+      ...(first.source === undefined ? {} : { source: first.source }),
       ruleId: first.ruleId,
       impact: maxImpact(occurrences.map((o) => o.impact)),
       wcag: first.wcag,

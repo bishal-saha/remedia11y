@@ -4,9 +4,11 @@ import { describe, expect, it } from "vitest";
 import { normaliseAxe } from "../../src/engine/axe.ts";
 import {
   fingerprint,
+  fixLocation,
   groupFindings,
   htmlSkeleton,
   looksGenerated,
+  looseFingerprint,
   normaliseSelector,
 } from "../../src/group.ts";
 import type { Finding } from "../../src/model.ts";
@@ -168,5 +170,44 @@ describe("groupFindings", () => {
 
   it("returns nothing for no findings", () => {
     expect(groupFindings([])).toEqual([]);
+  });
+});
+
+describe("fingerprint with source locations (phase 3)", () => {
+  const at = (line: number, file = "components/Gallery.tsx") => ({ file, line, column: 7 });
+  const exact = (line: number) =>
+    finding({ source: { confidence: "exact", method: "attribute", host: at(line), owners: [] } });
+
+  it("keeps phase 1's fingerprint as the loose one, and as the fingerprint when unmapped", () => {
+    const plain = finding({});
+    expect(looseFingerprint(plain)).toBe(fingerprint(plain));
+    expect(looseFingerprint(exact(8))).toBe(looseFingerprint(plain));
+  });
+
+  it("splits look-alikes on different lines and keeps template copies together", () => {
+    expect(fingerprint(exact(8))).not.toBe(fingerprint(exact(9)));
+    // Columns are ignored: same line, different column, same issue.
+    const moved = finding({
+      source: { confidence: "exact", method: "stack", host: { ...at(8), column: 0 }, owners: [] },
+    });
+    expect(fingerprint(moved)).toBe(fingerprint(exact(8)));
+  });
+
+  it("uses the call site for call-site mappings and ignores heuristic guesses", () => {
+    const callSite = (line: number) =>
+      finding({
+        source: {
+          confidence: "call-site",
+          method: "stack",
+          host: null,
+          owners: [{ component: "Image", at: at(line, "app/page.tsx") }],
+        },
+      });
+    expect(fingerprint(callSite(3))).not.toBe(fingerprint(callSite(4)));
+    expect(fixLocation(callSite(3).source)).toEqual(at(3, "app/page.tsx"));
+    const guess = finding({
+      source: { confidence: "heuristic", method: "search", host: at(8), owners: [] },
+    });
+    expect(fingerprint(guess)).toBe(fingerprint(finding({})));
   });
 });

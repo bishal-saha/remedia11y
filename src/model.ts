@@ -36,6 +36,49 @@ export interface Finding {
   html: string;
   /** axe's explanation of what is wrong with this element. */
   summary: string;
+  /** Where in the project's source the element comes from (phase 3); absent when unknown. */
+  source?: SourceMapping;
+}
+
+/** A place in a project file. `file` is relative to the project root, with "/" separators. */
+export interface SourceLocation {
+  file: string;
+  /** 1-based. */
+  line: number;
+  /** 1-based; 0 when only the line is known. */
+  column: number;
+}
+
+/**
+ * How sure the mapping is, which decides what may be fixed automatically (phase 4):
+ * - exact: the JSX/HTML element that rendered the failing element itself.
+ * - call-site: the element itself is in a library, but where the project uses it is known.
+ * - heuristic: a guess (an enclosing element, or a text search). Report only, never auto-fix.
+ */
+export type MappingConfidence = "exact" | "call-site" | "heuristic";
+
+export type MappingMethod = "attribute" | "stack" | "html" | "ancestor" | "search";
+
+export interface OwnerLocation {
+  /** Component name ("ProductCard"). */
+  component: string;
+  /** Where that component was used (its JSX call site). */
+  at: SourceLocation;
+}
+
+export interface SourceMapping {
+  confidence: MappingConfidence;
+  method: MappingMethod;
+  /** The element's own JSX or HTML (null when only call sites are known). */
+  host: SourceLocation | null;
+  /** Components that rendered it, innermost first, project files only. */
+  owners: OwnerLocation[];
+}
+
+export function formatLocation(location: SourceLocation): string {
+  return location.column > 0
+    ? `${location.file}:${location.line}:${location.column}`
+    : `${location.file}:${location.line}`;
 }
 
 const IMPACT_RANK: Record<Impact, number> = { minor: 1, moderate: 2, serious: 3, critical: 4 };

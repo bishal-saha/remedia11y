@@ -7,11 +7,17 @@
  * active (first seen, or reopened) was scanned again successfully in this scan, and it was not
  * found. A failed page, a hit limit, an unopened state or a smaller crawl, in this scan or any
  * earlier one, can therefore never make an issue look fixed.
+ *
+ * Identity: an issue is found again by its fingerprint. Since phase 3 the fingerprint includes the
+ * source line to fix, and lines move when someone edits the file above them. So when the exact
+ * fingerprint is new, the register looks for an issue with the same loose fingerprint (no line)
+ * that nothing else in this scan claimed, prefers the nearest line in the same file, and carries
+ * its identity over instead of reporting "gone" plus "new".
  */
 import { DatabaseSync } from "node:sqlite";
 import type { ScanResult } from "./crawl/crawler.ts";
-import type { Issue } from "./group.ts";
-import type { Impact, WcagInfo } from "./model.ts";
+import { fixLocation, type Issue } from "./group.ts";
+import type { Impact, SourceMapping, WcagInfo } from "./model.ts";
 
 export type IssueStatus = "open" | "gone" | "reopened";
 
@@ -31,6 +37,8 @@ export interface IssueRow {
   pages: number;
   examplePage: string;
   exampleTarget: string;
+  /** Where to fix it, as last mapped (null when never mapped). */
+  source: SourceMapping | null;
 }
 
 export interface ScanSummary {
@@ -41,7 +49,7 @@ export interface ScanSummary {
   gone: number;
 }
 
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 
 const SCHEMA = `
 CREATE TABLE scans (
@@ -74,8 +82,11 @@ CREATE TABLE issues (
   last_seen_scan INTEGER NOT NULL REFERENCES scans(id),
   -- scan where the issue was first seen or last reopened; locations count from here
   active_since_scan INTEGER NOT NULL REFERENCES scans(id),
+  loose_fingerprint TEXT NOT NULL,
+  source TEXT,
   UNIQUE (site, fingerprint)
 );
+CREATE INDEX issues_by_loose ON issues (site, loose_fingerprint);
 CREATE TABLE occurrences (
   id INTEGER PRIMARY KEY,
   scan_id INTEGER NOT NULL REFERENCES scans(id),
@@ -85,7 +96,8 @@ CREATE TABLE occurrences (
   target TEXT NOT NULL,
   ancestry TEXT NOT NULL,
   html TEXT NOT NULL,
-  summary TEXT NOT NULL
+  summary TEXT NOT NULL,
+  source TEXT
 );
 CREATE INDEX occurrences_by_issue ON occurrences (issue_id, scan_id);
 `;
@@ -110,12 +122,24 @@ export class Register {
       user_version: number;
     };
     if (version === SCHEMA_VERSION) return;
-    if (version !== 0) {
+    if (version > SCHEMA_VERSION) {
       throw new Error(
         `register schema version ${version} is newer than this remedia11y (${SCHEMA_VERSION})`,
       );
     }
-    this.#db.exec(`BEGIN; ${SCHEMA} PRAGMA user_version = ${SCHEMA_VERSION}; COMMIT;`);
+    if (version === 0) {
+      this.#db.exec(`BEGIN; ${SCHEMA} PRAGMA user_version = ${SCHEMA_VERSION}; COMMIT;`);
+      return;
+    }
+    // 1 → 2 (phase 3): source locations. Phase 1 fingerprints are exactly the new loose ones.
+    this.#db.exec(`BEGIN;
+      ALTER TABLE issues ADD COLUMN loose_fingerprint TEXT NOT NULL DEFAULT '';
+      UPDATE issues SET loose_fingerprint = fingerprint;
+      ALTER TABLE issues ADD COLUMN source TEXT;
+      ALTER TABLE occurrences ADD COLUMN source TEXT;
+      CREATE INDEX issues_by_loose ON issues (site, loose_fingerprint);
+      PRAGMA user_version = ${SCHEMA_VERSION};
+      COMMIT;`);
   }
 
   /** Store one scan and its grouped issues, and move every issue through the lifecycle. */
@@ -148,25 +172,48 @@ export class Register {
 
       const summary: ScanSummary = { scanId, newIssues: 0, reopened: 0, stillOpen: 0, gone: 0 };
       const find = db.prepare("SELECT id, status FROM issues WHERE site = ? AND fingerprint = ?");
+      const findLoose = db.prepare(
+        "SELECT id, status, fingerprint, source FROM issues WHERE site = ? AND loose_fingerprint = ?",
+      );
       const insert = db.prepare(
         `INSERT INTO issues (fingerprint, site, rule_id, impact, wcag, help, help_url, status,
-                             first_seen_scan, last_seen_scan, active_since_scan)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?)`,
+                             first_seen_scan, last_seen_scan, active_since_scan, loose_fingerprint,
+                             source)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?)`,
       );
       const update = db.prepare(
         `UPDATE issues SET status = ?, impact = ?, last_seen_scan = ?,
-                active_since_scan = CASE WHEN ? THEN ? ELSE active_since_scan END
+                active_since_scan = CASE WHEN ? THEN ? ELSE active_since_scan END,
+                fingerprint = ?, source = ?
          WHERE id = ?`,
       );
       const addOccurrence = db.prepare(
-        `INSERT INTO occurrences (scan_id, issue_id, page_url, state, target, ancestry, html, summary)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO occurrences (scan_id, issue_id, page_url, state, target, ancestry, html, summary,
+                                  source)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       );
 
+      // Issues this scan already matched, and fingerprints present in this scan: neither may be
+      // taken over by a loose match.
+      const claimed = new Set<number>();
+      const present = new Set(issues.map((i) => i.fingerprint));
+      const json = (value: unknown) => (value === undefined ? null : JSON.stringify(value));
+
       for (const issue of issues) {
-        const existing = find.get(site, issue.fingerprint) as
+        let existing = find.get(site, issue.fingerprint) as
           | { id: number; status: IssueStatus }
           | undefined;
+        if (existing === undefined) {
+          const candidates = (
+            findLoose.all(site, issue.looseFingerprint) as {
+              id: number;
+              status: IssueStatus;
+              fingerprint: string;
+              source: string | null;
+            }[]
+          ).filter((c) => !claimed.has(c.id) && !present.has(c.fingerprint));
+          existing = nearest(issue, candidates);
+        }
         let issueId: number;
         if (existing === undefined) {
           const row = insert.run(
@@ -180,6 +227,8 @@ export class Register {
             scanId,
             scanId,
             scanId,
+            issue.looseFingerprint,
+            json(issue.source),
           );
           issueId = Number(row.lastInsertRowid);
           summary.newIssues++;
@@ -189,8 +238,18 @@ export class Register {
           const status: IssueStatus = wasGone ? "reopened" : existing.status;
           if (wasGone) summary.reopened++;
           else summary.stillOpen++;
-          update.run(status, issue.impact, scanId, wasGone ? 1 : 0, scanId, issueId);
+          update.run(
+            status,
+            issue.impact,
+            scanId,
+            wasGone ? 1 : 0,
+            scanId,
+            issue.fingerprint,
+            json(issue.source),
+            issueId,
+          );
         }
+        claimed.add(issueId);
         for (const o of issue.occurrences) {
           addOccurrence.run(
             scanId,
@@ -201,6 +260,7 @@ export class Register {
             JSON.stringify(o.ancestry),
             o.html,
             o.summary,
+            json(o.source),
           );
         }
       }
@@ -261,6 +321,7 @@ export class Register {
       pages: Number(r.pages),
       examplePage: String(r.example_page),
       exampleTarget: (JSON.parse(String(r.example_target)) as string[]).join(" "),
+      source: r.source === null ? null : (JSON.parse(String(r.source)) as SourceMapping),
     }));
   }
 
@@ -304,6 +365,32 @@ export class Register {
     );
     return `${[header.join(","), ...lines].join("\n")}\n`;
   }
+}
+
+/**
+ * Of the issues with the same loose fingerprint, the one this issue most likely is: same fix file,
+ * nearest line. One without a known location (recorded before phase 3) matches anything.
+ */
+function nearest<T extends { source: string | null }>(
+  issue: Issue,
+  candidates: T[],
+): T | undefined {
+  const here = fixLocation(issue.source);
+  let best: T | undefined;
+  let bestDistance = Number.POSITIVE_INFINITY;
+  for (const candidate of candidates) {
+    const there =
+      candidate.source === null ? null : fixLocation(JSON.parse(candidate.source) as SourceMapping);
+    let distance: number;
+    if (here === null || there === null) distance = 1e6;
+    else if (here.file !== there.file) distance = 2e6;
+    else distance = Math.abs(here.line - there.line);
+    if (distance < bestDistance) {
+      best = candidate;
+      bestDistance = distance;
+    }
+  }
+  return best;
 }
 
 /** Quote a CSV cell when needed, and defuse spreadsheet formulas (=, +, -, @ at the start). */

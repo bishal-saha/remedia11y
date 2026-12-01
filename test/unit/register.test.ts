@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { PageRecord, ScanResult } from "../../src/crawl/crawler.ts";
-import { groupFindings } from "../../src/group.ts";
+import { groupFindings, looseFingerprint } from "../../src/group.ts";
 import type { Finding } from "../../src/model.ts";
 import { csvCell, Register } from "../../src/register.ts";
 
@@ -206,3 +206,128 @@ describe("CSV export", () => {
     expect(csvCell(3)).toBe("3");
   });
 });
+
+describe("source locations and moving lines (schema 2)", () => {
+  const mapped = (line: number, page = "gallery") =>
+    finding(page, {
+      source: {
+        confidence: "exact",
+        method: "attribute",
+        host: { file: "app/gallery.tsx", line, column: 7 },
+        owners: [],
+      },
+    });
+
+  it("stores the mapping on the issue", () => {
+    const register = new Register(":memory:");
+    record(register, scan(["gallery"], [mapped(8)]));
+    expect(register.listIssues()[0]?.source?.host).toEqual({
+      file: "app/gallery.tsx",
+      line: 8,
+      column: 7,
+    });
+  });
+
+  it("follows an issue whose line moved instead of reporting gone + new", () => {
+    const register = new Register(":memory:");
+    record(register, scan(["gallery"], [mapped(8)]));
+    const before = register.listIssues()[0]?.fingerprint;
+    // Someone added three lines above the <img>.
+    const summary = record(register, scan(["gallery"], [mapped(11)]));
+    expect(summary).toMatchObject({ newIssues: 0, stillOpen: 1, gone: 0 });
+    const after = register.listIssues();
+    expect(after).toHaveLength(1);
+    expect(after[0]?.fingerprint).not.toBe(before);
+    expect(after[0]?.source?.host?.line).toBe(11);
+  });
+
+  it("gives each of two look-alikes its own identity, matching the nearest line", () => {
+    const register = new Register(":memory:");
+    record(register, scan(["gallery"], [mapped(8), mapped(20)]));
+    const ids = Object.fromEntries(
+      register.listIssues().map((i) => [i.source?.host?.line, i.fingerprint]),
+    );
+    // Both move down by two lines.
+    const summary = record(register, scan(["gallery"], [mapped(10), mapped(22)]));
+    expect(summary).toMatchObject({ newIssues: 0, stillOpen: 2, gone: 0 });
+    const lines = register
+      .listIssues()
+      .map((i) => i.source?.host?.line)
+      .sort();
+    expect(lines).toEqual([10, 22]);
+    expect(Object.keys(ids)).toHaveLength(2);
+  });
+
+  it("upgrades a phase-1 register and finds its issues again by their loose fingerprint", async () => {
+    const { DatabaseSync } = await import("node:sqlite");
+    const path = join(mkdtempSync(join(tmpdir(), "r11y-")), "v1.db");
+    const v1 = new DatabaseSync(path);
+    v1.exec(`BEGIN; ${V1_SCHEMA} PRAGMA user_version = 1; COMMIT;`);
+    // What phase 1 wrote for one image-alt issue on /gallery (its fingerprint had no source).
+    v1.exec(`
+      INSERT INTO scans VALUES (1, 'http://shop.test', '${SITE}', 't0', 't1', 1, 1, 1);
+      INSERT INTO scanned_states VALUES (1, '${SITE}gallery', 'default');
+      INSERT INTO issues (id, fingerprint, site, rule_id, impact, wcag, help, help_url, status,
+                          first_seen_scan, last_seen_scan, active_since_scan)
+        VALUES (1, '${looseFingerprint(finding("gallery"))}', 'http://shop.test', 'image-alt',
+                'critical', '{}', 'h', 'u', 'open', 1, 1, 1);
+      INSERT INTO occurrences (scan_id, issue_id, page_url, state, target, ancestry, html, summary)
+        VALUES (1, 1, '${SITE}gallery', 'default', '[".hero"]', '[]', '<img>', 's');`);
+    v1.close();
+
+    const upgraded = new Register(path);
+    const summary = record(upgraded, scan(["gallery"], [mapped(8)]));
+    expect(summary).toMatchObject({ newIssues: 0, stillOpen: 1, gone: 0 });
+    expect(upgraded.listIssues()[0]?.source?.host?.line).toBe(8);
+    upgraded.close();
+    const db = new DatabaseSync(path);
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 2 });
+    db.close();
+  });
+});
+
+/** The phase-1 (schema 1) register, as it was at tag p2-s10. */
+const V1_SCHEMA = `CREATE TABLE scans (
+  id INTEGER PRIMARY KEY,
+  site TEXT NOT NULL,
+  start_url TEXT NOT NULL,
+  started_at TEXT NOT NULL,
+  finished_at TEXT NOT NULL,
+  complete INTEGER NOT NULL,
+  pages INTEGER NOT NULL,
+  findings INTEGER NOT NULL
+);
+CREATE TABLE scanned_states (
+  scan_id INTEGER NOT NULL REFERENCES scans(id),
+  page_url TEXT NOT NULL,
+  state TEXT NOT NULL,
+  PRIMARY KEY (scan_id, page_url, state)
+);
+CREATE TABLE issues (
+  id INTEGER PRIMARY KEY,
+  fingerprint TEXT NOT NULL,
+  site TEXT NOT NULL,
+  rule_id TEXT NOT NULL,
+  impact TEXT,
+  wcag TEXT NOT NULL,
+  help TEXT NOT NULL,
+  help_url TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('open', 'gone', 'reopened')),
+  first_seen_scan INTEGER NOT NULL REFERENCES scans(id),
+  last_seen_scan INTEGER NOT NULL REFERENCES scans(id),
+  -- scan where the issue was first seen or last reopened; locations count from here
+  active_since_scan INTEGER NOT NULL REFERENCES scans(id),
+  UNIQUE (site, fingerprint)
+);
+CREATE TABLE occurrences (
+  id INTEGER PRIMARY KEY,
+  scan_id INTEGER NOT NULL REFERENCES scans(id),
+  issue_id INTEGER NOT NULL REFERENCES issues(id),
+  page_url TEXT NOT NULL,
+  state TEXT NOT NULL,
+  target TEXT NOT NULL,
+  ancestry TEXT NOT NULL,
+  html TEXT NOT NULL,
+  summary TEXT NOT NULL
+);
+CREATE INDEX occurrences_by_issue ON occurrences (issue_id, scan_id);`;

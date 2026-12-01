@@ -102,6 +102,8 @@ export function toJson(input: ReportInput): Record<string, unknown> {
       help: issue.help,
       helpUrl: issue.helpUrl,
       pages: issue.pages,
+      /** Where to fix it (phase 3): null when the scan could not map it. */
+      source: issue.source ?? null,
       occurrences: issue.occurrences.map((o) => ({
         pageUrl: o.pageUrl,
         state: o.state,
@@ -109,6 +111,7 @@ export function toJson(input: ReportInput): Record<string, unknown> {
         ancestry: o.ancestry,
         html: o.html,
         summary: o.summary,
+        source: o.source ?? null,
       })),
     })),
   };
