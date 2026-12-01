@@ -27,6 +27,16 @@ export interface FixProposal {
   description: string;
   edits: TextEdit[];
   allow: { pixels: Allowance; tree: Allowance };
+  /**
+   * CSS selectors of the elements the fix may change on screen, when that is more than the
+   * issue's own elements (a colour rule changes every element it matches).
+   */
+  regions?: string[];
+  /**
+   * States whose layout the fix is meant to change (the 320 px state for a reflow fix): there the
+   * screen is not compared, only findings and the accessibility tree.
+   */
+  relayout?: string[];
 }
 
 /** Why an issue gets no automatic fix. */

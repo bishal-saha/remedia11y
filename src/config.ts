@@ -79,6 +79,18 @@ export const ScanConfigSchema = z.strictObject({
       static: z.string().min(1).optional(),
     })
     .default({}),
+  /** remedia11y fix (phase 4). */
+  fix: z
+    .strictObject({
+      /** Language for html-has-lang (default: the language most scanned pages declare). */
+      lang: z.string().min(2).optional(),
+      /**
+       * After writing a file, how long a dev server needs before the page shows the change (ms).
+       * The verifier also retries while the issue is still there, up to 5 times this long.
+       */
+      settleMs: z.int().min(0).max(60_000).optional(),
+    })
+    .default({}),
   /** Most Tab presses per page state in the keyboard walk. */
   maxTabStops: z.int().min(1).max(2_000).default(200),
   /** URLs containing any of these substrings are not crawled (replaces DEFAULT_EXCLUDE). */

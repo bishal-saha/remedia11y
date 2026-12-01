@@ -1,0 +1,494 @@
+/**
+ * `remedia11y fix`: scan, then for every issue with a codemod, edit → verify → restore.
+ *
+ * Every proposal is tried alone, against "before" captures of the original project: the issue's
+ * own states, and the default state of every scanned page (a stylesheet or a shared component
+ * reaches pages the issue is not on). An edit stays only if every one of those states passes the
+ * verifier. The project is restored after each try.
+ *
+ * Dry run (default): the project ends exactly as it started; verified edits are written as
+ * patches. With apply: the verified edits are applied together, every state is checked once more
+ * with all of them in place, and they stay only if that passes too.
+ */
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join, relative, resolve, sep } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { type Browser, chromium, type Page } from "playwright";
+import type { ScanConfig } from "../config.ts";
+import { crawl, type ScanResult } from "../crawl/crawler.ts";
+import { groupFindings, type Issue, looseFingerprint } from "../group.ts";
+import { Symbolicator } from "../mapper/stack.ts";
+import type { Finding } from "../model.ts";
+import { contrastColor, focusVisibleSelector, reflowMaxWidth } from "./codemods/css.ts";
+import { addLang, type CodemodResult, divToButton } from "./codemods/markup.ts";
+import { type CssContext, locateDeclaration } from "./css.ts";
+import { applyEdits, unifiedDiff, Workspace } from "./edits.ts";
+import type { FixOutcome, FixProposal, TextEdit } from "./model.ts";
+import { captureState, type StateCapture, withState } from "./replay.ts";
+import { riskyContext, triage } from "./triage.ts";
+import { compareStates, type Verdict } from "./verify.ts";
+
+export interface FixOptions {
+  apply: boolean;
+  allowDirty?: boolean;
+  /** Only issues of these rules. */
+  rules?: string[];
+  /** Where backups and patches go. */
+  stateDir: string;
+  log?: (message: string) => void;
+  /** Reuse a browser (tests). */
+  browser?: Browser;
+}
+
+export interface FixRun {
+  scan: ScanResult;
+  outcomes: FixOutcome[];
+  /** With apply: whether the verified fixes passed together and were kept. */
+  applied: boolean;
+  /** Files of the combined patch (dry run) or changed (apply), project-relative. */
+  files: string[];
+  patchDir: string | null;
+}
+
+interface StateKey {
+  pageUrl: string;
+  state: string;
+}
+
+const keyOf = (s: StateKey) => `${s.state}\n${s.pageUrl}`;
+
+export async function runFix(config: ScanConfig, options: FixOptions): Promise<FixRun> {
+  const root = config.source.root ?? config.source.static;
+  if (root === undefined) {
+    throw new Error(
+      "remedia11y fix needs the source: --source <dir> or source.static in the config",
+    );
+  }
+  const log = options.log ?? (() => {});
+  const workspace = new Workspace({
+    root,
+    stateDir: options.stateDir,
+    allowDirty: options.allowDirty ?? false,
+  });
+  const recovered = workspace.recover();
+  if (recovered.restored.length > 0)
+    log(`restored after an earlier crash: ${recovered.restored.join(", ")}`);
+  const browser = options.browser ?? (await chromium.launch());
+  // Dev servers need a moment to rebuild after a file changes; a static server does not.
+  const settleMs = config.fix.settleMs ?? (config.source.root !== undefined ? 1_500 : 0);
+
+  try {
+    log("scanning");
+    const scan = await crawl(config, { browser });
+    const issues = groupFindings(scan.findings).filter(
+      (i) => options.rules === undefined || options.rules.includes(i.ruleId),
+    );
+    const site = new Site(config, browser, scan, workspace, settleMs);
+    const outcomes: FixOutcome[] = [];
+    for (const issue of issues) {
+      log(`${issue.ruleId}: ${issue.occurrences[0]?.pageUrl ?? ""}`);
+      outcomes.push(await fixOne(issue, site));
+      workspace.restoreAll();
+    }
+    const verified = outcomes.filter((o) => o.kind === "verified");
+    const files = [...new Set(verified.flatMap((o) => o.proposal.edits.map((e) => e.file)))];
+
+    if (!options.apply) {
+      const patchDir = writePatches(options.stateDir, verified, workspace);
+      return { scan, outcomes, applied: false, files, patchDir };
+    }
+    const applied = await applyTogether(verified, site, workspace, log);
+    if (applied) workspace.keepAll();
+    else workspace.restoreAll();
+    return { scan, outcomes, applied, files: applied ? files : [], patchDir: null };
+  } finally {
+    workspace.restoreAll();
+    workspace.close();
+    if (options.browser === undefined) await browser.close();
+  }
+}
+
+/** The live site and the project, as the fixer needs them. */
+class Site {
+  readonly #before = new Map<string, StateCapture>();
+  readonly symbolicator: Symbolicator | undefined;
+  readonly #origin: string;
+  readonly #staticDir: string | undefined;
+
+  readonly config: ScanConfig;
+  readonly browser: Browser;
+  readonly scan: ScanResult;
+  readonly workspace: Workspace;
+  readonly settleMs: number;
+
+  constructor(
+    config: ScanConfig,
+    browser: Browser,
+    scan: ScanResult,
+    workspace: Workspace,
+    settleMs: number,
+  ) {
+    this.config = config;
+    this.browser = browser;
+    this.scan = scan;
+    this.workspace = workspace;
+    this.settleMs = settleMs;
+    this.#origin = new URL(scan.startUrl).origin;
+    this.#staticDir =
+      config.source.static === undefined ? undefined : resolve(config.source.static);
+    this.symbolicator =
+      config.source.root === undefined
+        ? undefined
+        : new Symbolicator({ root: config.source.root, origin: scan.startUrl });
+  }
+
+  /** States to check for a fix: the issue's own, plus every scanned page's default state. */
+  statesFor(issue: Issue): StateKey[] {
+    const out = new Map<string, StateKey>();
+    for (const o of issue.occurrences) out.set(keyOf(o), { pageUrl: o.pageUrl, state: o.state });
+    for (const page of this.scan.pages) {
+      if (page.status === "scanned")
+        out.set(keyOf({ pageUrl: page.url, state: "default" }), {
+          pageUrl: page.url,
+          state: "default",
+        });
+    }
+    return [...out.values()];
+  }
+
+  async before(key: StateKey, selectors: readonly string[]): Promise<StateCapture> {
+    const cacheKey = `${keyOf(key)}\n${selectors.join(",")}`;
+    let capture = this.#before.get(cacheKey);
+    if (capture === undefined) {
+      capture = await captureState(this.browser, this.config, key.pageUrl, key.state, selectors);
+      this.#before.set(cacheKey, capture);
+    }
+    return capture;
+  }
+
+  /** After an edit: capture again, waiting for a dev server while the issue is still there. */
+  async after(
+    key: StateKey,
+    selectors: readonly string[],
+    loose: Set<string>,
+  ): Promise<StateCapture> {
+    let capture: StateCapture | undefined;
+    for (let attempt = 0; attempt < (this.settleMs > 0 ? 6 : 1); attempt++) {
+      if (this.settleMs > 0) await sleep(this.settleMs);
+      capture = await captureState(this.browser, this.config, key.pageUrl, key.state, selectors);
+      if (!capture.findings.some((f) => loose.has(looseFingerprint(f)))) break;
+    }
+    return capture as StateCapture;
+  }
+
+  css(): CssContext {
+    const staticDir = this.#staticDir;
+    const root = this.workspace.root;
+    return {
+      staticFile: (url) => {
+        if (staticDir === undefined) return null;
+        let parsed: URL;
+        try {
+          parsed = new URL(url);
+        } catch {
+          return null;
+        }
+        if (parsed.origin !== this.#origin) return null;
+        let path: string;
+        try {
+          path = decodeURIComponent(parsed.pathname);
+        } catch {
+          return null;
+        }
+        const file = resolve(staticDir, `.${path}`);
+        const rel = relative(root, file);
+        return rel.startsWith("..") ? null : rel.split(sep).join("/");
+      },
+      read: (file) => this.workspace.read(file),
+      ...(this.symbolicator === undefined ? {} : { symbolicator: this.symbolicator }),
+    };
+  }
+
+  /** The language most scanned pages declare. */
+  async siteLang(): Promise<string | null> {
+    const seen = new Map<string, number>();
+    for (const page of this.scan.pages.filter((p) => p.status === "scanned")) {
+      const lang = await withState(this.browser, this.config, page.url, "default", (p) =>
+        p.evaluate(() => document.documentElement.lang.trim()),
+      ).catch(() => "");
+      if (lang) seen.set(lang, (seen.get(lang) ?? 0) + 1);
+    }
+    return [...seen].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+  }
+}
+
+async function fixOne(issue: Issue, site: Site): Promise<FixOutcome> {
+  const decision = triage(issue);
+  if (decision.kind !== "codemod") return { issue, ...decision };
+  const first = issue.occurrences[0] as Finding;
+  const selector = first.target.length === 1 ? (first.target[0] ?? "") : "";
+  if (selector === "" || selector.includes(" >>> ")) {
+    return { issue, kind: "needs-person", reason: "the element is in an iframe or shadow DOM" };
+  }
+
+  let result: CodemodResult;
+  try {
+    result = await withState(
+      site.browser,
+      site.config,
+      first.pageUrl,
+      first.state,
+      async (page) => {
+        const risk = await riskOf(page, selector);
+        if (risk !== null) return { reason: `risk gate: ${risk}` };
+        return propose(decision.codemod, issue, first, selector, page, site);
+      },
+    );
+  } catch (error) {
+    return { issue, kind: "needs-person", reason: `could not reopen the page: ${String(error)}` };
+  }
+  if ("reason" in result) return { issue, kind: "needs-person", reason: result.reason };
+
+  const reasons: string[] = [];
+  for (const proposal of result.proposals) {
+    const verdict = await tryProposal(issue, proposal, site, first);
+    if (verdict.ok) {
+      const patch = patchOf(proposal.edits, site.workspace);
+      return { kind: "verified", issue, proposal, patch, notes: verdict.notes };
+    }
+    reasons.push(`${proposal.codemod}: ${verdict.reasons.join("; ")}`);
+  }
+  const last = result.proposals.at(-1) as FixProposal;
+  return { kind: "rejected", issue, proposal: last, reasons };
+}
+
+async function riskOf(page: Page, selector: string): Promise<string | null> {
+  const chain = await page.evaluate((selector) => {
+    const out: { role: string; draggable: boolean; editable: boolean; live: boolean }[] = [];
+    for (let el = document.querySelector(selector); el; el = el.parentElement) {
+      out.push({
+        role: (el.getAttribute("role") ?? "").trim().split(/\s+/)[0] ?? "",
+        draggable: el.getAttribute("draggable") === "true",
+        editable: (el as HTMLElement).isContentEditable,
+        live: el.hasAttribute("aria-live") && el.getAttribute("aria-live") !== "off",
+      });
+    }
+    return out;
+  }, selector);
+  return riskyContext(chain);
+}
+
+async function propose(
+  codemod: string,
+  issue: Issue,
+  first: Finding,
+  selector: string,
+  page: Page,
+  site: Site,
+): Promise<CodemodResult> {
+  const host = issue.source?.host;
+  if (codemod === "add-lang" || codemod === "div-to-button") {
+    if (!host) return { reason: "no exact source location" };
+    const text = site.workspace.read(host.file);
+    if (codemod === "div-to-button") return divToButton(text, host);
+    const lang = site.config.fix.lang ?? (await site.siteLang());
+    if (lang === null) return { reason: "no page declares a language: set fix.lang in the config" };
+    return addLang(text, host, lang);
+  }
+  const css = site.css();
+  if (codemod === "contrast-color") {
+    const found = await locateDeclaration(page, selector, "color", css);
+    return "reason" in found ? found : contrastColor(found.found, first.summary);
+  }
+  if (codemod === "focus-visible-selector") {
+    const found = await locateDeclaration(page, selector, "outline", css, [
+      "focus",
+      "focus-visible",
+    ]);
+    return "reason" in found
+      ? found
+      : focusVisibleSelector(found.found, site.workspace.read(found.found.file));
+  }
+  if (codemod === "reflow-max-width") {
+    const found = await locateDeclaration(page, selector, "width", css);
+    if ("reason" in found) return found;
+    const extra = await page.evaluate((selector) => {
+      const el = document.querySelector(selector);
+      if (el === null) return 0;
+      const s = getComputedStyle(el);
+      if (s.boxSizing === "border-box") return 0;
+      const px = (v: string) => Number.parseFloat(v) || 0;
+      return (
+        px(s.paddingLeft) + px(s.paddingRight) + px(s.borderLeftWidth) + px(s.borderRightWidth)
+      );
+    }, selector);
+    return reflowMaxWidth(found.found, site.workspace.read(found.found.file), Math.ceil(extra));
+  }
+  return { reason: `unknown codemod ${codemod}` };
+}
+
+/** The elements a proposal may change on screen: its own regions, or the issue's elements. */
+function regionSelectors(issue: Issue, proposal: FixProposal, page: string): string[] {
+  if (proposal.allow.pixels === "none") return [];
+  if (proposal.regions !== undefined) return proposal.regions;
+  return issue.occurrences
+    .filter((o) => o.pageUrl === page && o.target.length === 1)
+    .map((o) => o.target[0] as string);
+}
+
+async function tryProposal(
+  issue: Issue,
+  proposal: FixProposal,
+  site: Site,
+  first: Finding,
+): Promise<Verdict> {
+  const states = site.statesFor(issue);
+  const befores = new Map<string, StateCapture>();
+  try {
+    for (const key of states) {
+      befores.set(
+        keyOf(key),
+        await site.before(key, regionSelectors(issue, proposal, key.pageUrl)),
+      );
+    }
+  } catch (error) {
+    return {
+      ok: false,
+      reasons: [`could not capture the page before the fix: ${String(error)}`],
+      notes: [],
+    };
+  }
+  for (const [file, edits] of byFile(proposal.edits)) site.workspace.edit(file, edits);
+  try {
+    const notes: string[] = [];
+    const target = {
+      loose: issue.looseFingerprint,
+      ruleId: issue.ruleId,
+      text: textOf(first.html),
+    };
+    for (const key of states) {
+      const before = befores.get(keyOf(key)) as StateCapture;
+      const after = await site.after(
+        key,
+        regionSelectors(issue, proposal, key.pageUrl),
+        new Set([issue.looseFingerprint]),
+      );
+      const verdict = compareStates(
+        before,
+        after,
+        target,
+        proposal.allow,
+        proposal.relayout?.includes(key.state) ?? false,
+      );
+      if (!verdict.ok) {
+        return {
+          ok: false,
+          reasons: verdict.reasons.map((r) => `${shortState(key)}: ${r}`),
+          notes,
+        };
+      }
+      notes.push(...verdict.notes.map((n) => `${shortState(key)}: ${n}`));
+    }
+    return { ok: true, reasons: [], notes };
+  } catch (error) {
+    return {
+      ok: false,
+      reasons: [`could not capture the page after the fix: ${String(error)}`],
+      notes: [],
+    };
+  } finally {
+    site.workspace.restoreAll();
+  }
+}
+
+/** Visible text of an HTML snippet. */
+function textOf(html: string): string {
+  return html
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&#(\d+);/g, (_, n: string) => String.fromCodePoint(Number(n)))
+    .replace(/&amp;/g, "&")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+const shortState = (key: StateKey) =>
+  `${new URL(key.pageUrl).pathname}${key.state === "default" ? "" : ` [${key.state}]`}`;
+
+function byFile(edits: readonly TextEdit[]): Map<string, TextEdit[]> {
+  const out = new Map<string, TextEdit[]>();
+  for (const edit of edits) out.set(edit.file, [...(out.get(edit.file) ?? []), edit]);
+  return out;
+}
+
+function patchOf(edits: readonly TextEdit[], workspace: Workspace): string {
+  return [...byFile(edits)]
+    .map(([file, list]) => {
+      const before = workspace.read(file);
+      return unifiedDiff(file, before, applyEdits(before, list));
+    })
+    .join("");
+}
+
+function writePatches(
+  stateDir: string,
+  verified: FixOutcome[],
+  workspace: Workspace,
+): string | null {
+  const fixes = verified.filter(
+    (o): o is Extract<FixOutcome, { kind: "verified" }> => o.kind === "verified",
+  );
+  const dir = resolve(stateDir, "fixes");
+  // Only this run's patches: an old one left next to them would be mistaken for current.
+  rmSync(dir, { recursive: true, force: true });
+  if (fixes.length === 0) return null;
+  mkdirSync(dir, { recursive: true });
+  for (const [i, fix] of fixes.entries()) {
+    writeFileSync(
+      join(dir, `${String(i + 1).padStart(2, "0")}-${fix.issue.ruleId}.patch`),
+      fix.patch,
+    );
+  }
+  // All of them together, as one patch per file (edits in one file combined).
+  const all = fixes.flatMap((f) => f.proposal.edits);
+  writeFileSync(join(dir, "all.patch"), patchOf(all, workspace));
+  return dir;
+}
+
+/** Apply every verified fix at once and check every state again with all of them in place. */
+async function applyTogether(
+  verified: FixOutcome[],
+  site: Site,
+  workspace: Workspace,
+  log: (message: string) => void,
+): Promise<boolean> {
+  const fixes = verified.filter(
+    (o): o is Extract<FixOutcome, { kind: "verified" }> => o.kind === "verified",
+  );
+  if (fixes.length === 0) return false;
+  log(`applying ${fixes.length} verified fixes together`);
+  const states = new Map<string, StateKey>();
+  for (const fix of fixes) for (const key of site.statesFor(fix.issue)) states.set(keyOf(key), key);
+  const befores = new Map<string, StateCapture>();
+  for (const [k, key] of states) befores.set(k, await site.before(key, []));
+  for (const [file, edits] of byFile(fixes.flatMap((f) => f.proposal.edits))) {
+    workspace.edit(file, edits);
+  }
+  const fixed = new Set(fixes.map((f) => f.issue.looseFingerprint));
+  for (const [k, key] of states) {
+    const before = befores.get(k) as StateCapture;
+    const after = await site.after(key, [], fixed);
+    const leftover = after.findings.filter((f) => fixed.has(looseFingerprint(f)));
+    const was = new Map<string, number>();
+    for (const f of before.findings)
+      was.set(looseFingerprint(f), (was.get(looseFingerprint(f)) ?? 0) + 1);
+    const now = new Map<string, number>();
+    for (const f of after.findings)
+      now.set(looseFingerprint(f), (now.get(looseFingerprint(f)) ?? 0) + 1);
+    const worse = [...now].some(([fp, n]) => !fixed.has(fp) && n > (was.get(fp) ?? 0));
+    if (leftover.length > 0 || worse) {
+      log(`together they fail on ${shortState(key)}: nothing applied`);
+      return false;
+    }
+  }
+  return true;
+}

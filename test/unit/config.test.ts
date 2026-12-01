@@ -19,6 +19,7 @@ describe("parseConfig", () => {
       checks: { keyboard: true, focusVisible: true, focusNotObscured: true, reflow: true },
       maxTabStops: 200,
       source: {},
+      fix: {},
       exclude: DEFAULT_EXCLUDE,
     });
     expect(DEFAULT_EXCLUDE).toContain("logout");

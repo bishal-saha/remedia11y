@@ -32,6 +32,10 @@ export function contrastColor(decl: CssDeclaration, axeSummary: string): Codemod
         description: `Text colour ${decl.value} → ${hex} in ${decl.selector.text} (${facts.ratio}:1)`,
         edits: [{ file: decl.file, start: decl.valueStart, end: decl.valueEnd, text: hex }],
         allow: { pixels: "element", tree: "none" },
+        // Every element this rule colours may change, not only the one axe reported.
+        regions: splitSelectors(decl.selector.text)
+          .map((s) => s.replace(/:{1,2}[\w-]+(\([^)]*\))?/g, "").trim())
+          .filter(Boolean),
       },
     ],
   };
@@ -134,6 +138,8 @@ export function reflowMaxWidth(decl: CssDeclaration, text: string, extra: number
           },
         ],
         allow: { pixels: "none", tree: "none" },
+        // At 320 px the page is meant to get narrower; everywhere else nothing may move.
+        relayout: ["viewport: 320px"],
       },
     ],
   };

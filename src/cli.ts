@@ -116,6 +116,36 @@ function issuesCommand(options: { db: string; status?: IssueStatus; csv?: boolea
   }
 }
 
+interface FixCliOptions {
+  config?: string;
+  source?: string;
+  apply?: boolean;
+  allowDirty?: boolean;
+  rule?: string[];
+  lang?: string;
+  maxPages?: number;
+  quiet?: boolean;
+}
+
+async function fixCommand(url: string | undefined, options: FixCliOptions): Promise<number> {
+  const configPath = options.config ?? (existsSync(DEFAULT_CONFIG) ? DEFAULT_CONFIG : undefined);
+  const config = loadConfig(configPath, { url, maxPages: options.maxPages });
+  if (options.source !== undefined) config.source.root = resolve(options.source);
+  if (options.lang !== undefined) config.fix.lang = options.lang;
+  const log = options.quiet ? undefined : (message: string) => console.error(message);
+  const { runFix } = await import("./fix/runner.ts");
+  const { renderFixReport } = await import("./fix/report.ts");
+  const run = await runFix(config, {
+    apply: options.apply ?? false,
+    allowDirty: options.allowDirty ?? false,
+    stateDir: dirname(DEFAULT_DB),
+    ...(options.rule === undefined ? {} : { rules: options.rule }),
+    ...(log === undefined ? {} : { log }),
+  });
+  process.stdout.write(renderFixReport(run, options.apply ?? false));
+  return run.scan.complete ? EXIT.clean : EXIT.incomplete;
+}
+
 export function buildProgram(setExit: (code: number) => void): Command {
   const program = new Command()
     .name("remedia11y")
@@ -139,6 +169,22 @@ export function buildProgram(setExit: (code: number) => void): Command {
     .option("-q, --quiet", "no progress lines on stderr")
     .action(async (url: string | undefined, options: ScanOptions) => {
       setExit(await scanCommand(url, options));
+    });
+
+  program
+    .command("fix")
+    .description("fix what a codemod can, verify every fix in the browser, keep only verified ones")
+    .argument("[url]", "start URL (or set url in the config file)")
+    .option("-c, --config <file>", `config file (default: ${DEFAULT_CONFIG} if present)`)
+    .option("--source <dir>", "the site's source folder (or source.static in the config)")
+    .option("--apply", "write the verified fixes to your files (default: patches only)")
+    .option("--allow-dirty", "also edit files with uncommitted changes")
+    .option("--rule <ids...>", "only these rules (e.g. color-contrast r11y-keyboard)")
+    .option("--lang <tag>", "language for html-has-lang (default: what most pages use)")
+    .option("--max-pages <n>", "stop after this many pages", positiveInt)
+    .option("-q, --quiet", "no progress lines on stderr")
+    .action(async (url: string | undefined, options: FixCliOptions) => {
+      setExit(await fixCommand(url, options));
     });
 
   program

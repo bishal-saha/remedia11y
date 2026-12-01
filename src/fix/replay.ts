@@ -127,3 +127,23 @@ export async function openState(page: Page, config: ScanConfig, state: string): 
   }
   throw new ReplayError(`unknown state "${state}"`);
 }
+
+/** Open `state` on `pageUrl` in a fresh context and run `body` on the live page. */
+export async function withState<T>(
+  browser: Browser,
+  config: ScanConfig,
+  pageUrl: string,
+  state: string,
+  body: (page: Page) => Promise<T>,
+): Promise<T> {
+  const viewport = state === REFLOW_STATE ? REFLOW_VIEWPORT : config.viewport;
+  const context = await browser.newContext({ viewport });
+  try {
+    const page = await context.newPage();
+    await page.goto(pageUrl, { waitUntil: "load", timeout: config.timeoutMs });
+    await openState(page, config, state);
+    return await body(page);
+  } finally {
+    await context.close();
+  }
+}

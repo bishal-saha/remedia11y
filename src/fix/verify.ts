@@ -95,6 +95,8 @@ export function compareStates(
   after: StateCapture,
   target: VerifyTarget,
   allow: { pixels: Allowance; tree: Allowance },
+  /** The fix is meant to change this state's layout: skip the screen comparison. */
+  relayout = false,
 ): Verdict {
   const reasons: string[] = [];
   const notes: string[] = [];
@@ -126,6 +128,10 @@ export function compareStates(
   }
 
   // 4: pixels.
+  if (relayout) {
+    notes.push("layout changed as intended (screen not compared in this state)");
+    return { ok: reasons.length === 0, reasons, notes };
+  }
   const boxes = allow.pixels === "element" ? before.boxes : [];
   const pixels = pixelChanges(before.shot, after.shot, boxes);
   if (pixels.sizeChanged) reasons.push("the page changed size");
