@@ -3,11 +3,12 @@
  *
  * Chromium's anti-aliasing is not perfectly repeatable: the same page can come back with one edge
  * pixel one shade lighter. So a pixel only counts as changed when one of its colour channels moves
- * by more than TOLERANCE (out of 255); a real focus ring moves many pixels by far more than that.
+ * by more than TOLERANCE (out of 255). The noise seen in practice is 1; a subtle real focus style
+ * (#f5f5f5 to #e0e0e0, a background change) is 21.
  */
 import { PNG } from "pngjs";
 
-export const TOLERANCE = 24;
+export const TOLERANCE = 8;
 
 /** Number of pixels that differ visibly. Images of different sizes differ everywhere. */
 export function changedPixels(a: Buffer, b: Buffer, tolerance = TOLERANCE): number {

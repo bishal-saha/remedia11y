@@ -19,9 +19,9 @@ export interface ReflowNode {
   id: number;
   /** null for children of <body>. */
   parent: number | null;
-  /** Its box ends right of the viewport. */
+  /** Its box ends past the viewport's far edge (right, or left on a right-to-left page). */
   overflows: boolean;
-  /** Its own text is wider than its box (not a child box sticking out), and the box shows it. */
+  /** Its own text (not a child's) reaches past the viewport, and its box lets it show. */
   textOverflows: boolean;
   /** 2-D content or position:fixed: neither it nor anything inside it counts. */
   exempt: boolean;
@@ -76,7 +76,7 @@ interface Measured {
   viewportWidth: number;
   nodes: ReflowNode[];
   /** Description and width of every node, by id (only filled for nodes that overflow). */
-  details: Record<number, { element: ElementInfo; width: number; right: number }>;
+  details: Record<number, { element: ElementInfo; width: number; edge: string }>;
 }
 
 /** The page must already be loaded in a REFLOW_VIEWPORT-sized window. */
@@ -85,6 +85,21 @@ export async function checkReflow(page: Page, ctx: CheckContext): Promise<Findin
   const measured: Measured = await page.evaluate(() => {
     const helpers = globalThis.__r11y;
     const viewportWidth = innerWidth;
+    // Right-to-left pages grow (and scroll) to the left.
+    const rtl = getComputedStyle(document.documentElement).direction === "rtl";
+    const beyond = (left: number, right: number) => (rtl ? left < -1 : right > viewportWidth + 1);
+    /** The element's own text nodes, measured: does any line reach past the viewport? */
+    const ownTextBeyond = (el: Element) => {
+      for (const child of el.childNodes) {
+        if (child.nodeType !== Node.TEXT_NODE || !child.textContent?.trim()) continue;
+        const range = document.createRange();
+        range.selectNodeContents(child);
+        for (const rect of range.getClientRects()) {
+          if (beyond(rect.left, rect.right)) return true;
+        }
+      }
+      return false;
+    };
     const scrollWidth = document.scrollingElement?.scrollWidth ?? 0;
     const nodes: ReflowNode[] = [];
     const details: Measured["details"] = {};
@@ -100,25 +115,24 @@ export async function checkReflow(page: Page, ctx: CheckContext): Promise<Findin
       const box = el.getBoundingClientRect();
       const id = helpers.key(el);
       const parent = el.parentElement === document.body ? null : el.parentElement;
-      const overflows = box.width > 0 && box.right > viewportWidth + 1;
+      const overflows = box.width > 0 && beyond(box.left, box.right);
       const showsOverflow = style.overflowX === "visible";
+      const textOverflows = showsOverflow && ownTextBeyond(el);
       nodes.push({
         id,
         parent: parent === null ? null : helpers.key(parent),
         overflows,
-        // Only overflow of its own (text): no child box reaching past this element's edge.
-        textOverflows:
-          showsOverflow &&
-          el.scrollWidth > el.clientWidth + 1 &&
-          ![...el.children].some((child) => child.getBoundingClientRect().right > box.right + 1),
+        textOverflows,
         exempt: el.matches(TWO_D) || style.position === "fixed",
         clips: !showsOverflow,
       });
-      if (overflows || el.scrollWidth > el.clientWidth + 1) {
+      if (overflows || textOverflows) {
         details[id] = {
           element: helpers.describe(el),
           width: Math.round(box.width),
-          right: Math.round(box.right),
+          edge: rtl
+            ? `starts at ${Math.round(box.left)} px`
+            : `ends at ${Math.round(box.right)} px`,
         };
       }
     }
@@ -131,7 +145,7 @@ export async function checkReflow(page: Page, ctx: CheckContext): Promise<Findin
     if (detail === undefined) return [];
     const node = measured.nodes.find((n) => n.id === id);
     const why = node?.overflows
-      ? `is ${detail.width} px wide and ends at ${detail.right} px`
+      ? `is ${detail.width} px wide and ${detail.edge}`
       : "holds text that does not wrap";
     return [
       customFinding(

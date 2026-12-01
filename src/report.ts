@@ -49,14 +49,17 @@ export function renderSummary(input: ReportInput): string {
   }
   lines.push(issueLine, "");
 
-  for (const issue of issues.slice(0, top)) {
+  const listed = issues.slice(0, top);
+  // Custom rule ids (r11y-no-keyboard-trap) are longer than axe's: size the column to fit.
+  const ruleWidth = Math.max(18, ...listed.map((i) => i.ruleId.length));
+  for (const issue of listed) {
     const where =
       issue.wcag.criteria.length > 0
         ? `${issue.wcag.criteria.join(",")} ${issue.wcag.level ?? ""}`.trim()
         : "best practice";
     const first = issue.occurrences[0];
     lines.push(
-      `  ${(issue.impact ?? "-").padEnd(8)}  ${issue.ruleId.padEnd(18)} ${where.padEnd(14)} ${plural(
+      `  ${(issue.impact ?? "-").padEnd(8)}  ${issue.ruleId.padEnd(ruleWidth)} ${where.padEnd(14)} ${plural(
         issue.pages,
         "page",
       ).padEnd(8)} ${String(issue.occurrences.length).padStart(3)}×  ${issue.help}`,

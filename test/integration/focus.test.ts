@@ -135,4 +135,35 @@ describe("focus not obscured (2.4.11)", () => {
         background:#eee">Cover</div>`);
     expect(summary(findings)).toEqual([["r11y-focus-not-obscured", "#under"]]);
   });
+
+  describe("review fixes (p2-s10)", () => {
+    it("passes an off-screen checkbox whose label shows the focus", async () => {
+      const findings = await focusFindings(`
+      <style>
+        .agree input { position: absolute; left: -9999px; }
+        .agree input:focus + label { outline: 3px solid #1a5fb4; }
+      </style>
+      <p class="agree"><input type="checkbox" id="agree"><label for="agree">I agree</label></p>`);
+      expect(findings).toEqual([]);
+    });
+
+    it("does not call pointer-events:none elements or see-through shields covered", async () => {
+      const findings = await focusFindings(`
+      <style>.looks-disabled { pointer-events: none; }</style>
+      <a href="#a" class="looks-disabled">Still tabbable</a>
+      <a href="#b" id="under-shield">Under a clear click shield</a>
+      <div style="position: fixed; inset: 0"></div>`);
+      expect(findings).toEqual([]);
+    });
+
+    it("gives no 2.4.7 verdict for an element that will not let go of focus", async () => {
+      const findings = await focusFindings(`
+      <input id="sticky" value="x">
+      <script>
+        const sticky = document.getElementById("sticky");
+        sticky.addEventListener("blur", () => sticky.focus());
+      </script>`);
+      expect(findings.filter((f) => f.ruleId === "r11y-focus-visible")).toEqual([]);
+    });
+  });
 });

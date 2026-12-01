@@ -130,4 +130,24 @@ describe("checkReachable (2.1.1)", () => {
     await page.setContent(`<button>A</button><button>B</button><div role="button">C</div>`);
     expect(await checkReachable(page, await walk(page, 1), ctx)).toEqual([]);
   });
+
+  describe("review fixes (p2-s10)", () => {
+    it("2.1.1 ignores the page behind an open modal <dialog>", async () => {
+      const findings = await reachFindings(`
+      <div role="button" style="cursor:pointer">Behind the dialog</div>
+      <dialog id="dlg"><button>OK</button></dialog>
+      <script>document.getElementById("dlg").showModal();</script>`);
+      expect(findings).toEqual([]);
+    });
+
+    it("2.1.1 sees a focusable button inside a shadow host as reaching the host", async () => {
+      const findings = await reachFindings(`
+      <my-button role="button" id="host"></my-button>
+      <script>
+        document.getElementById("host").attachShadow({ mode: "open" }).innerHTML =
+          "<button>Inside</button>";
+      </script>`);
+      expect(findings).toEqual([]);
+    });
+  });
 });

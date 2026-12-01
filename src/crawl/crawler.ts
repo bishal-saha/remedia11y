@@ -160,7 +160,9 @@ async function scanPage(
       const links = resolveLinks(hrefs, page.url(), startUrl, config.exclude);
       const toggles = config.autoStates ? await discoverToggles(page, config.maxStatesPerPage) : [];
       // Last: the keyboard walk presses keys and moves focus.
-      findings.push(...(await runCustomChecks(page, { pageUrl: url, state: "default" }, config)));
+      findings.push(
+        ...(await customChecks(page, { pageUrl: url, state: "default" }, tabs, record)),
+      );
       return { record, links, toggles, findings };
     });
   } catch (error) {
@@ -217,7 +219,10 @@ async function scanToggles(tabs: Tabs, scan: PageScan, startUrl: string): Promis
         throw new Error(`the click navigated to ${page.url()}`);
       }
       const ctx = { pageUrl: record.url, state };
-      const found = [...(await runAxe(page, ctx)), ...(await runCustomChecks(page, ctx, config))];
+      const found = [
+        ...(await runAxe(page, ctx)),
+        ...(await customChecks(page, ctx, tabs, record)),
+      ];
       added.push(...onlyNew(found, [...scan.findings, ...added]));
     });
   }
@@ -257,7 +262,10 @@ async function scanJourney(
     if (!sameOrigin(page.url(), startUrl))
       throw new Error(`the journey left the site: ${page.url()}`);
     const ctx = { pageUrl: url, state };
-    const found = [...(await runAxe(page, ctx)), ...(await runCustomChecks(page, ctx, config))];
+    const found = [
+      ...(await runAxe(page, ctx)),
+      ...(await customChecks(page, ctx, tabs, record as PageRecord)),
+    ];
     added = onlyNew(
       found,
       known.filter((f) => f.pageUrl === url),
@@ -303,4 +311,31 @@ async function scanReflow(tabs: Tabs, record: PageRecord, startUrl: string): Pro
     REFLOW_VIEWPORT,
   );
   return found;
+}
+
+/**
+ * The keyboard and focus checks, inside a state that axe has already scanned. They get half of the
+ * tab's time budget, and anything that goes wrong is recorded on the page instead of thrown, so
+ * it can never take axe's findings for the page down with it. An unfinished walk is recorded too:
+ * the scan is then incomplete, so the register will not mark issues past that point as gone.
+ */
+async function customChecks(
+  page: Page,
+  ctx: { pageUrl: string; state: string },
+  tabs: Tabs,
+  record: PageRecord,
+): Promise<Finding[]> {
+  const { config } = tabs;
+  try {
+    const result = await runCustomChecks(page, ctx, {
+      ...config,
+      deadline: Date.now() + config.timeoutMs * 2,
+    });
+    if (result.unfinished !== undefined)
+      record.stateErrors.push(`${ctx.state}: ${result.unfinished}`);
+    return result.findings;
+  } catch (error) {
+    record.stateErrors.push(`${ctx.state}: keyboard and focus checks failed: ${firstLine(error)}`);
+    return [];
+  }
 }

@@ -105,6 +105,17 @@ export async function checkReachable(
         .filter((el): el is Element => el !== undefined);
       const NATIVE =
         "a[href], area[href], button, input:not([type=hidden]), select, textarea, summary, iframe, [contenteditable]:not([contenteditable=false]), audio[controls], video[controls]";
+      /** contains() that also crosses shadow roots (a host contains what its shadow root holds). */
+      const within = (outer: Element, inner: Element) => {
+        let node: Node | null = inner;
+        while (node) {
+          if (node === outer) return true;
+          node = node.parentNode ?? (node instanceof ShadowRoot ? node.host : null);
+        }
+        return false;
+      };
+      // An open modal dialog makes everything outside it inert (showModal(), not the attribute).
+      const modal = document.querySelector(":modal");
       const visible = (el: Element) => {
         const box = el.getBoundingClientRect();
         return box.width > 0 && box.height > 0 && getComputedStyle(el).visibility !== "hidden";
@@ -114,6 +125,7 @@ export async function checkReachable(
       for (const el of document.body.querySelectorAll("*")) {
         if (el.matches(`${NATIVE}, [tabindex], label, label *, option, script, style`)) continue;
         if (el.closest("[inert], [disabled], [aria-disabled=true]")) continue;
+        if (modal !== null && !modal.contains(el)) continue;
         if (el.closest(NATIVE) || el.querySelector(`${NATIVE}, [tabindex]`)) continue;
         const role = el.getAttribute("role")?.trim().split(/\s+/)[0] ?? "";
         let reason = "";
@@ -126,7 +138,7 @@ export async function checkReachable(
           reason = "pointer";
         }
         if (reason === "" || !visible(el)) continue;
-        if (reached.some((stop) => stop.contains(el) || el.contains(stop))) continue;
+        if (reached.some((stop) => within(stop, el) || within(el, stop))) continue;
         out.push({ key: helpers.key(el), element: helpers.describe(el), reason });
       }
       return out;

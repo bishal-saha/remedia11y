@@ -43,4 +43,10 @@ describe("analyseWalk", () => {
       trap: [7, 8],
     });
   });
+
+  it("keeps going when focus drops to <body> twice after elements were seen", () => {
+    // A page that re-renders can leave focus on <body> for a moment; that is not the end.
+    expect(analyseWalk([1, 2, null, null])).toEqual({ kind: "unfinished", stops: [1, 2] });
+    expect(analyseWalk([1, 2, null, null, 1])).toEqual({ kind: "cycle", stops: [1, 2] });
+  });
 });

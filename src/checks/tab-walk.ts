@@ -29,7 +29,9 @@ export interface WalkAnalysis {
  * - An element seen again *after* focus passed through <body>: the walk has gone round. Done.
  * - An element seen again *without* passing through <body>: focus is going round a loop that never
  *   reaches the end of the page. That loop (from the first repeat onwards) is a possible trap.
- * - Two <body>s in a row: nothing on the page can take focus. Done, with no stops.
+ * - Two <body>s in a row before any element: nothing on the page can take focus. Done, no stops.
+ *   (After elements were seen, focus can drop to <body> for a moment when a page re-renders, so
+ *   the walk goes on.)
  * - Anything else: keep pressing Tab.
  */
 export function analyseWalk(keys: WalkKeys): WalkAnalysis {
@@ -40,7 +42,7 @@ export function analyseWalk(keys: WalkKeys): WalkAnalysis {
 
   for (const key of keys) {
     if (key === null) {
-      if (previous === null) return { kind: "cycle", stops };
+      if (previous === null && stops.length === 0) return { kind: "cycle", stops };
       sawBody = true;
       sinceBody = [];
     } else {
@@ -78,6 +80,8 @@ export async function walk(
   page: Page,
   maxPresses: number,
   onStop: (stop: Stop) => Promise<void> = async () => {},
+  /** Date.now() value after which no more keys are pressed (the walk is then unfinished). */
+  deadline = Number.POSITIVE_INFINITY,
 ): Promise<WalkResult> {
   await installHelpers(page);
   const keys: (number | null)[] = [];
@@ -85,7 +89,7 @@ export async function walk(
   let presses = 0;
   let analysis: WalkAnalysis = { kind: "unfinished", stops: [] };
 
-  while (presses < maxPresses) {
+  while (presses < maxPresses && Date.now() < deadline) {
     await page.keyboard.press("Tab");
     presses++;
     const focused = await page.evaluate(() => {

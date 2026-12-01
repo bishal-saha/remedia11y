@@ -59,6 +59,17 @@ describe("crawl", () => {
     ]);
     expect(result.complete).toBe(false);
   });
+
+  it("keeps axe's findings when the keyboard walk cannot finish, and says the scan is incomplete", async () => {
+    const config = parseConfig({ url: server.url, maxDepth: 0, autoStates: false, maxTabStops: 2 });
+    const result = await crawl(config, { browser });
+    expect(result.pages[0]?.status).toBe("scanned");
+    expect(result.pages[0]?.stateErrors).toEqual([
+      "default: keyboard walk stopped at the limit of 2 Tab presses (maxTabStops) after 2 stops",
+    ]);
+    expect(result.findings.map((f) => f.ruleId)).toContain("image-alt");
+    expect(result.complete).toBe(false);
+  });
 });
 
 describe("crawl with interactive states", () => {

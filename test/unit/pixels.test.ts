@@ -36,4 +36,8 @@ describe("changedPixels", () => {
   it("treats a different size as different everywhere", () => {
     expect(changedPixels(png(4, 4, 255), png(4, 5, 255))).toBe(16);
   });
+
+  it("counts a subtle background change (#f5f5f5 to #e0e0e0) as visible", () => {
+    expect(changedPixels(png(2, 2, 0xf5), png(2, 2, 0xe0))).toBe(4);
+  });
 });

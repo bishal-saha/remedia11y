@@ -55,4 +55,22 @@ describe("reflow at 320 CSS px (1.4.10)", () => {
     </main>`);
     expect(findings).toEqual([]);
   });
+
+  describe("review fixes (p2-s10)", () => {
+    it("does not blame the wrapper of a wide table", async () => {
+      const findings = await reflowFindings(
+        `<main><div><table><tr>${"<td>column value</td>".repeat(8)}</tr></table></div></main>`,
+      );
+      expect(findings).toEqual([]);
+    });
+
+    it("finds a wide banner on a right-to-left page", async () => {
+      await page.setContent(`<!doctype html><html dir="rtl"><meta name="viewport"
+      content="width=device-width"><body><main><div id="wide" style="width:600px">عرض</div></main>
+      </body></html>`);
+      const findings = await checkReflow(page, ctx);
+      expect(findings.map((f) => f.target[0])).toEqual(["#wide"]);
+      expect(findings[0]?.summary).toContain("starts at");
+    });
+  });
 });

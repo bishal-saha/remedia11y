@@ -31,7 +31,9 @@ phases.
   (default 200) bounds the keyboard walk. These checks press Tab, Shift+Tab and Escape, never
   click, and never write to the page. They can miss problems (a focus ring is judged present if
   anything on screen changes, so a page with a running animation passes), and they cannot judge
-  focus order or what happens inside iframes.
+  focus order or what happens inside iframes. Click handlers that a framework attaches at the
+  root (React does) are invisible to the 2.1.1 check, so there it relies on `role` and `onclick`.
+  A walk that hits `maxTabStops` or its time limit is reported and makes the scan incomplete.
 - **Groups** the same root cause across pages into one issue (the same broken footer link on
   every page is one thing to fix). Grouping uses the element's structural path and markup, so
   identical sibling elements (cards in a grid) are one issue: usually right, because one template

@@ -23,6 +23,14 @@ export interface CheckOptions {
   checks: CheckSwitches;
   /** Most Tab presses per state; a walk that needs more is "unfinished" (no 2.1.1 verdict). */
   maxTabStops: number;
+  /** Date.now() value after which the walk stops pressing keys. */
+  deadline?: number;
+}
+
+export interface CustomCheckResult {
+  findings: Finding[];
+  /** Set when the walk could not finish: its findings are partial (the scan is incomplete). */
+  unfinished?: string;
 }
 
 /** Keyboard and focus checks: one tab walk, focus checks at every stop, keyboard checks after. */
@@ -30,17 +38,30 @@ export async function runCustomChecks(
   page: Page,
   ctx: CheckContext,
   options: CheckOptions,
-): Promise<Finding[]> {
+): Promise<CustomCheckResult> {
   const { checks } = options;
-  if (!checks.keyboard && !checks.focusVisible && !checks.focusNotObscured) return [];
+  if (!checks.keyboard && !checks.focusVisible && !checks.focusNotObscured) return { findings: [] };
   const findings: Finding[] = [];
-  const walked = await walk(page, options.maxTabStops, async (stop) => {
-    findings.push(...(await inspectFocus(page, stop, ctx, checks)));
-  });
+  const walked = await walk(
+    page,
+    options.maxTabStops,
+    async (stop) => {
+      findings.push(...(await inspectFocus(page, stop, ctx, checks)));
+    },
+    options.deadline,
+  );
   if (checks.keyboard) {
     // Reachability first: it only reads the page. The trap check presses keys to try to escape.
     findings.push(...(await checkReachable(page, walked, ctx)));
     findings.push(...(await checkTrap(page, walked, ctx)));
   }
-  return findings;
+  if (walked.analysis.kind !== "unfinished") return { findings };
+  const why =
+    walked.presses >= options.maxTabStops
+      ? `the limit of ${options.maxTabStops} Tab presses (maxTabStops)`
+      : "its time limit";
+  return {
+    findings,
+    unfinished: `keyboard walk stopped at ${why} after ${walked.analysis.stops.length} stops`,
+  };
 }
