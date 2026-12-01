@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { fixLocation } from "../group.ts";
 import { formatLocation } from "../model.ts";
+import { prBody } from "../pr/text.ts";
 import { evidenceImages } from "./evidence.ts";
 import type { FixOutcome } from "./model.ts";
 
@@ -114,6 +115,9 @@ export function writeBundle(dir: string, name: string, fix: Verified, root: stri
   }
   const meta = metaOf(fix, root, images !== null);
   writeFileSync(join(folder, "meta.json"), `${JSON.stringify(meta, null, 2)}\n`);
+  // The PR text, with the pictures linked next to it (remedia11y pr links them on GitHub).
+  const local = images === null ? null : { before: "before.png", after: "after.png" };
+  writeFileSync(join(folder, "body.md"), prBody(meta, local));
   return folder;
 }
 
