@@ -17,8 +17,10 @@ export interface TextEdit {
  * What a fix may change on screen and in the accessibility tree, besides removing the issue:
  * - none: nothing at all (a lang attribute, a selector only used on focus);
  * - element: only inside the fixed element's box / its own line in the tree.
+ * - name (tree only): the element gains the drafted name and nothing else changes:
+ *   `- img` → `- img "Brown leather boot"`.
  */
-export type Allowance = "none" | "element";
+export type Allowance = "none" | "element" | "name";
 
 export interface FixProposal {
   /** Codemod id, e.g. "div-to-button". */

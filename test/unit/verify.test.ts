@@ -131,3 +131,33 @@ describe("tree check (review p4-s10)", () => {
     ]);
   });
 });
+
+describe("name allowance (phase 5)", () => {
+  const img = finding("image-alt", "img", '<img src="boot.svg">');
+  const base: StateCapture = {
+    findings: [img],
+    aria: '- img\n- link "Cart":\n  - /url: cart.html',
+    shot: shot(),
+    boxes: [],
+  };
+  const t = { loose: looseFingerprint(img), ruleId: "image-alt", text: "Brown leather boot" };
+  const named = { pixels: "none", tree: "name" } as const;
+
+  it("accepts exactly: the element gained the drafted name", () => {
+    const after = {
+      ...base,
+      findings: [],
+      aria: base.aria.replace("- img", '- img "Brown leather boot"'),
+    };
+    expect(compareStates(base, after, t, named)).toMatchObject({ ok: true });
+  });
+
+  it("rejects any other tree change, even one mentioning the words", () => {
+    const after = {
+      ...base,
+      findings: [],
+      aria: '- img "Brown leather boot"\n- link "Brown leather boot":\n  - /url: cart.html',
+    };
+    expect(compareStates(base, after, t, named).ok).toBe(false);
+  });
+});

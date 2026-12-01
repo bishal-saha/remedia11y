@@ -129,7 +129,20 @@ export function compareStates(
     const aboutElement = (line: string) =>
       texts.some((t) => line.includes(`"${t}"`) || line.trimEnd().endsWith(`: ${t}`));
     const stillThere = !removed.some(aboutElement) || added.some(aboutElement);
-    if (allow.tree === "none" || !changed.every(aboutElement)) {
+    if (allow.tree === "name") {
+      // Take the drafted name out of every added line: what is left must be exactly the removed
+      // lines. Then the only change is that the element now has that name.
+      const strip = (line: string) => texts.reduce((l, t) => l.replace(` "${t}"`, ""), line);
+      const named = added.every((line) => texts.some((t) => line.includes(`"${t}"`)));
+      const rest = lineDiff(removed.join("\n"), added.map(strip).join("\n"));
+      if (!named || rest.removed.length > 0 || rest.added.length > 0) {
+        reasons.push(
+          `the accessibility tree changed beyond the new name: ${[...removed, ...added][0]?.trim() ?? ""}`,
+        );
+      } else {
+        notes.push(`tree: ${added.map((l) => l.trim()).join(" | ")}`);
+      }
+    } else if (allow.tree === "none" || !changed.every(aboutElement)) {
       const sample = changed.find((line) => !aboutElement(line)) ?? changed[0] ?? "";
       reasons.push(`the accessibility tree changed elsewhere: ${sample.trim()}`);
     } else if (!stillThere) {
