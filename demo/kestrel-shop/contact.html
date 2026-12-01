@@ -33,11 +33,14 @@
       <p class="error" id="email-error" hidden>Please enter a valid email address.</p>
       <button type="submit" id="send">Send</button>
     </form>
+    <div class="spacer"></div>
   </main>
   <footer class="site-footer">
     <p>Kestrel Outfitters is a fictional shop used to demonstrate remedia11y.</p>
     <a href="https://example.invalid/kestrel" class="social"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8"/></svg></a>
   </footer>
+  <!-- SEEDED r11y-focus-not-obscured: this fixed banner covers the footer link when it has focus -->
+  <aside class="cookies" id="cookies" aria-label="Cookie notice">We use one cookie to remember your cart. That is all.</aside>
   <script src="app.js"></script>
 </body>
 </html>

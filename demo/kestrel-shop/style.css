@@ -14,3 +14,10 @@ main { padding: 1rem; }
 .error { color: #f4a0a0; }
 [role="dialog"] { border: 2px solid #335; padding: 1rem; margin-top: 1rem; }
 .site-footer { padding: 1rem; border-top: 1px solid #ddd; }
+/* Phase 2 seeds (see the SEEDED comments in the pages) */
+.promo-strip { width: 600px; padding: 0.5rem; background: #335; color: #fff; }
+.wishlist { display: inline-block; padding: 0.5rem 1rem; border: 1px solid #335; cursor: pointer; }
+.buy { padding: 0.5rem 1rem; background: #335; color: #fff; border: 0; }
+.buy:focus { outline: none; }
+.spacer { height: 900px; }
+.cookies { position: fixed; left: 0; right: 0; bottom: 0; height: 110px; padding: 1rem; background: #222; color: #fff; }

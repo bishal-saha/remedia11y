@@ -30,7 +30,8 @@
       <tr>
         <td>Ridge Trail Boot</td>
         <!-- SEEDED label: quantity input without a label -->
-        <td><input type="number" value="1" min="1"></td>
+        <!-- SEEDED r11y-no-keyboard-trap: app.js swallows Tab (and Shift+Tab) in this field -->
+        <td><input type="number" value="1" min="1" id="qty"></td>
       </tr>
     </table>
   </main>
