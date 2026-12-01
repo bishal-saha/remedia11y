@@ -39,6 +39,8 @@ export interface IssueRow {
   exampleTarget: string;
   /** Where to fix it, as last mapped (null when never mapped). */
   source: SourceMapping | null;
+  /** The pull request remedia11y opened for it, if any. */
+  prUrl: string | null;
 }
 
 export interface ScanSummary {
@@ -49,7 +51,7 @@ export interface ScanSummary {
   gone: number;
 }
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 
 const SCHEMA = `
 CREATE TABLE scans (
@@ -84,6 +86,8 @@ CREATE TABLE issues (
   active_since_scan INTEGER NOT NULL REFERENCES scans(id),
   loose_fingerprint TEXT NOT NULL,
   source TEXT,
+  -- the pull request remedia11y opened for it (remedia11y pr --push)
+  pr_url TEXT,
   UNIQUE (site, fingerprint)
 );
 CREATE INDEX issues_by_loose ON issues (site, loose_fingerprint);
@@ -131,21 +135,39 @@ export class Register {
       this.#db.exec(`BEGIN; ${SCHEMA} PRAGMA user_version = ${SCHEMA_VERSION}; COMMIT;`);
       return;
     }
-    // 1 → 2 (phase 3): source locations. Phase 1 fingerprints are exactly the new loose ones.
+    // One step per version, all in one transaction.
     this.#db.exec("BEGIN");
     try {
-      this.#db.exec(`
-        ALTER TABLE issues ADD COLUMN loose_fingerprint TEXT NOT NULL DEFAULT '';
-        UPDATE issues SET loose_fingerprint = fingerprint;
-        ALTER TABLE issues ADD COLUMN source TEXT;
-        ALTER TABLE occurrences ADD COLUMN source TEXT;
-        CREATE INDEX issues_by_loose ON issues (site, loose_fingerprint);
-        PRAGMA user_version = ${SCHEMA_VERSION};`);
+      if (version < 2) {
+        // 1 → 2 (phase 3): source locations. Phase 1 fingerprints are exactly the new loose ones.
+        this.#db.exec(`
+          ALTER TABLE issues ADD COLUMN loose_fingerprint TEXT NOT NULL DEFAULT '';
+          UPDATE issues SET loose_fingerprint = fingerprint;
+          ALTER TABLE issues ADD COLUMN source TEXT;
+          ALTER TABLE occurrences ADD COLUMN source TEXT;
+          CREATE INDEX issues_by_loose ON issues (site, loose_fingerprint);`);
+      }
+      if (version < 3) {
+        // 2 → 3 (phase 6): the pull request opened for an issue.
+        this.#db.exec("ALTER TABLE issues ADD COLUMN pr_url TEXT;");
+      }
+      this.#db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
       this.#db.exec("COMMIT");
     } catch (error) {
       this.#db.exec("ROLLBACK");
       throw error;
     }
+  }
+
+  /**
+   * Remember the pull request opened for an issue (every site's issue with this fingerprint).
+   * Returns how many issues were updated: 0 when the fix came from a scan that was not stored.
+   */
+  setPrUrl(fingerprint: string, url: string): number {
+    const result = this.#db
+      .prepare("UPDATE issues SET pr_url = ? WHERE fingerprint = ?")
+      .run(url, fingerprint);
+    return Number(result.changes);
   }
 
   /** Store one scan and its grouped issues, and move every issue through the lifecycle. */
@@ -328,6 +350,7 @@ export class Register {
       examplePage: String(r.example_page),
       exampleTarget: (JSON.parse(String(r.example_target)) as string[]).join(" "),
       source: r.source === null ? null : (JSON.parse(String(r.source)) as SourceMapping),
+      prUrl: r.pr_url === null || r.pr_url === undefined ? null : String(r.pr_url),
     }));
   }
 
@@ -352,6 +375,7 @@ export class Register {
       "source_confidence",
       "source_method",
       "call_sites",
+      "pr_url",
     ];
     const lines = this.listIssues(filter).map((i) =>
       [
@@ -373,6 +397,7 @@ export class Register {
         i.source?.confidence ?? "",
         i.source?.method ?? "",
         (i.source?.owners ?? []).map((o) => `${o.component}@${formatLocation(o.at)}`).join(" "),
+        i.prUrl ?? "",
       ]
         .map(csvCell)
         .join(","),

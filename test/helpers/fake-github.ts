@@ -82,6 +82,7 @@ export async function fakeGitHub(owner = "acme", repo = "shop"): Promise<FakeGit
       html_url: `https://github.com/${owner}/${repo}/pull/${pr.number}`,
       body: pr.body,
       title: pr.title,
+      state: pr.state,
     });
     let match: RegExpExecArray | null;
 
@@ -93,9 +94,13 @@ export async function fakeGitHub(owner = "acme", repo = "shop"): Promise<FakeGit
     if (route === `GET ${prefix}/pulls`) {
       const head = url.searchParams.get("head") ?? "";
       const branch = head.startsWith(`${owner}:`) ? head.slice(owner.length + 1) : head;
+      const wanted = url.searchParams.get("state") ?? "open";
       return send(
         200,
-        state.pulls.filter((p) => p.state === "open" && p.head === branch).map(asPr),
+        state.pulls
+          .filter((p) => (wanted === "all" || p.state === wanted) && p.head === branch)
+          .reverse()
+          .map(asPr),
       );
     }
     if (route === `POST ${prefix}/pulls`) {

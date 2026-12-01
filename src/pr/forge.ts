@@ -10,12 +10,15 @@ import type { RepoRef } from "./git.ts";
 export interface PullRequest {
   number: number;
   url: string;
+  title: string;
   body: string;
+  state: "open" | "closed";
 }
 
 export interface Forge {
   readonly name: string;
-  findOpenPr(branch: string): Promise<PullRequest | null>;
+  /** The newest pull request from this branch, open or closed. */
+  findPr(branch: string): Promise<PullRequest | null>;
   createPr(pr: { title: string; body: string; head: string; base: string }): Promise<PullRequest>;
   updatePr(number: number, pr: { title: string; body: string }): Promise<void>;
   addLabels(number: number, labels: readonly string[]): Promise<void>;
@@ -61,7 +64,9 @@ export function apiBase(repo: RepoRef, env: NodeJS.ProcessEnv = process.env): st
 interface RawPr {
   number: number;
   html_url: string;
+  title: string;
   body: string | null;
+  state: string;
 }
 
 interface RawComment {
@@ -73,7 +78,9 @@ interface RawComment {
 const toPr = (pr: RawPr): PullRequest => ({
   number: pr.number,
   url: pr.html_url,
+  title: pr.title,
   body: pr.body ?? "",
+  state: pr.state === "open" ? "open" : "closed",
 });
 
 export class GitHubForge implements Forge {
@@ -149,13 +156,14 @@ export class GitHubForge implements Forge {
     return { data: (text === "" ? null : JSON.parse(text)) as T, next };
   }
 
-  async findOpenPr(branch: string): Promise<PullRequest | null> {
+  async findPr(branch: string): Promise<PullRequest | null> {
     const head = encodeURIComponent(`${this.#repo.owner}:${branch}`);
     const { data } = await this.#call<RawPr[]>(
       "GET",
-      `${this.#path}/pulls?state=open&head=${head}&per_page=10`,
+      `${this.#path}/pulls?state=all&head=${head}&sort=created&direction=desc&per_page=10`,
     );
-    const pr = data[0];
+    // An open one first: a reviewer may have reopened an older PR.
+    const pr = data.find((p) => p.state === "open") ?? data[0];
     return pr === undefined ? null : toPr(pr);
   }
 

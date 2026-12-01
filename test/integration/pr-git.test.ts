@@ -203,6 +203,10 @@ describe("commitEvidence", () => {
       "bbbb2222/after.png",
     ]);
     expect(run(work, "rev-list", "--count", second)).toBe("2");
+    // The same pictures again: no new commit.
+    expect(
+      commitEvidence(work, second, new Map([["bbbb2222/after.png", Buffer.from("png2")]]), "e"),
+    ).toBe(second);
     expect(() => commitEvidence(work, null, new Map([["../x.png", Buffer.from("")]]), "e")).toThrow(
       /bad evidence path/,
     );

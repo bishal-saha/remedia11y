@@ -108,6 +108,7 @@ function issuesCommand(options: { db: string; status?: IssueStatus; csv?: boolea
         plural(row.pages, "page").padEnd(9),
         row.fingerprint,
         row.examplePage,
+        ...(row.prUrl === null ? [] : [row.prUrl]),
       ];
       process.stdout.write(`${printable(columns.join(" "))}\n`);
     }
@@ -177,6 +178,8 @@ interface CiCliOptions {
   startTimeout?: number;
   updateBaseline?: boolean;
   force?: boolean;
+  comment?: boolean;
+  pr?: number;
   maxPages?: number;
   quiet?: boolean;
 }
@@ -228,7 +231,77 @@ async function ciCommand(url: string | undefined, options: CiCliOptions): Promis
   } catch (error) {
     console.error(`warning: could not write the job summary: ${String(error)}`);
   }
+  if (options.comment) await postComment(run.markdown, options.pr);
   return run.ok ? EXIT.clean : EXIT.issues;
+}
+
+/**
+ * The CI report as the PR's one remedia11y comment. A comment that cannot be posted (a fork's
+ * read-only token, no token) is a warning: the check's own result stands.
+ */
+async function postComment(markdown: string, pr: number | undefined): Promise<void> {
+  const { findRepo, makeForge, prNumberFromEvent } = await import("./pr/github.ts");
+  const { COMMENT_MARKER } = await import("./ci/report.ts");
+  try {
+    const number = pr ?? prNumberFromEvent();
+    if (number === null) {
+      console.error("warning: --comment: not a pull request run and no --pr given; no comment");
+      return;
+    }
+    const forge = makeForge(findRepo(process.cwd(), "origin"));
+    const done = await forge.upsertComment(number, COMMENT_MARKER, markdown);
+    console.error(`comment ${done} on pull request #${number}`);
+  } catch (error) {
+    console.error(`warning: could not comment on the pull request: ${(error as Error).message}`);
+  }
+}
+
+interface PrCliOptions {
+  push?: boolean;
+  base?: string;
+  remote: string;
+  images: boolean;
+  only?: string[];
+  db: string;
+  quiet?: boolean;
+}
+
+async function prCommand(options: PrCliOptions): Promise<number> {
+  const { runPr, renderPrReport } = await import("./pr/run.ts");
+  const fixesDir = resolve(dirname(DEFAULT_DB), "fixes");
+  let forge: import("./pr/forge.ts").Forge | undefined;
+  if (options.push) {
+    const { findRepo, makeForge } = await import("./pr/github.ts");
+    forge = makeForge(findRepo(process.cwd(), options.remote));
+  }
+  const log = options.quiet ? undefined : (message: string) => console.error(message);
+  const run = await runPr({
+    fixesDir,
+    remote: options.remote,
+    push: options.push ?? false,
+    images: options.images,
+    ...(options.base === undefined ? {} : { base: options.base }),
+    ...(options.only === undefined ? {} : { only: options.only }),
+    ...(forge === undefined ? {} : { forge }),
+    ...(log === undefined ? {} : { log }),
+  });
+  process.stdout.write(renderPrReport(run, options.push ?? false));
+  // Remember each PR on its issue in the register (when the issue is there).
+  const withUrl = run.results.filter((r) => r.url !== undefined && r.status !== "skipped");
+  if (withUrl.length > 0 && existsSync(options.db)) {
+    try {
+      const register = new Register(options.db);
+      try {
+        for (const r of withUrl) register.setPrUrl(r.fingerprint, r.url as string);
+      } finally {
+        register.close();
+      }
+    } catch (error) {
+      console.error(`warning: could not update the register: ${String(error)}`);
+    }
+  }
+  if (run.stopped !== undefined) return EXIT.incomplete;
+  return run.results.some((r) => r.status === "skipped") ? EXIT.issues : EXIT.clean;
 }
 
 export function buildProgram(setExit: (code: number) => void): Command {
@@ -309,10 +382,38 @@ export function buildProgram(setExit: (code: number) => void): Command {
       positiveInt,
     )
     .option("--update-baseline", "accept this scan: remove stale entries, add new issues")
+    .option("--comment", "post the report as one comment on the pull request (GITHUB_TOKEN)")
+    .option(
+      "--pr <number>",
+      "the pull request to comment on (default: from the Actions event)",
+      positiveInt,
+    )
     .option("--max-pages <n>", "stop after this many pages", positiveInt)
     .option("-q, --quiet", "no progress lines on stderr")
     .action(async (url: string | undefined, options: CiCliOptions) => {
       setExit(await ciCommand(url, options));
+    });
+
+  program
+    .command("pr")
+    .description(
+      "one pull request per verified fix from the last remedia11y fix (dry run unless --push)",
+    )
+    .option("--push", "push the branches and open or update the pull requests (GITHUB_TOKEN)")
+    .option(
+      "--base <branch>",
+      "branch to open the pull requests against (default: the remote's default)",
+    )
+    .option("--remote <name>", "git remote to push to", "origin")
+    .option(
+      "--no-images",
+      "do not publish before/after pictures (they go on the remedia11y/evidence branch)",
+    )
+    .option("--only <fixes...>", "only these fixes (folder names like 01-color-contrast)")
+    .option("--db <file>", "issue register file (records each PR's URL)", DEFAULT_DB)
+    .option("-q, --quiet", "no progress lines on stderr")
+    .action(async (options: PrCliOptions) => {
+      setExit(await prCommand(options));
     });
 
   program
@@ -351,7 +452,16 @@ export async function main(argv: readonly string[]): Promise<number> {
       return EXIT.clean;
     }
     if (commanderCode?.startsWith("commander.")) return EXIT.error;
-    const known = error instanceof ConfigError || (error as Error)?.name === "BaselineError";
+    const known =
+      error instanceof ConfigError ||
+      [
+        "BaselineError",
+        "PrError",
+        "GitError",
+        "GitHubSetupError",
+        "BundleError",
+        "ForgeError",
+      ].includes((error as Error)?.name);
     console.error(known ? (error as Error).message : `error: ${String(error)}`);
     return EXIT.error;
   }

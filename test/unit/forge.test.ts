@@ -25,10 +25,19 @@ describe("settings from the environment", () => {
 
 describe("GitHubForge against a fake GitHub", () => {
   it("creates, finds and updates a pull request, and labels it", async () => {
-    expect(await forge.findOpenPr("remedia11y/x")).toBeNull();
+    expect(await forge.findPr("remedia11y/x")).toBeNull();
     const pr = await forge.createPr({ title: "t", body: "b", head: "remedia11y/x", base: "main" });
-    expect(pr).toEqual({ number: 1, url: "https://github.com/acme/shop/pull/1", body: "b" });
-    expect((await forge.findOpenPr("remedia11y/x"))?.number).toBe(1);
+    expect(pr).toEqual({
+      number: 1,
+      url: "https://github.com/acme/shop/pull/1",
+      title: "t",
+      body: "b",
+      state: "open",
+    });
+    expect((await forge.findPr("remedia11y/x"))?.number).toBe(1);
+    (gh.pulls[0] as { state: string }).state = "closed";
+    expect((await forge.findPr("remedia11y/x"))?.state).toBe("closed");
+    (gh.pulls[0] as { state: string }).state = "open";
     await forge.updatePr(1, { title: "t2", body: "b2" });
     await forge.addLabels(1, ["accessibility", "remedia11y"]);
     expect(gh.pulls[0]).toMatchObject({
@@ -81,14 +90,14 @@ describe("GitHubForge against a fake GitHub", () => {
 
   it("says what went wrong without the token, and marks rate limits", async () => {
     const bad = new GitHubForge({ repo, token: "wrong", apiUrl: gh.url });
-    const refused = await bad.findOpenPr("x").catch((e: unknown) => e);
+    const refused = await bad.findPr("x").catch((e: unknown) => e);
     expect(refused).toBeInstanceOf(ForgeError);
     expect((refused as ForgeError).status).toBe(401);
     expect((refused as Error).message).toContain("the token was refused");
     expect((refused as Error).message).not.toContain("wrong");
 
     gh.rateLimitAfter = 0;
-    const limited = await forge.findOpenPr("x").catch((e: unknown) => e);
+    const limited = await forge.findPr("x").catch((e: unknown) => e);
     expect((limited as ForgeError).rateLimited).toBe(true);
     expect((limited as Error).message).not.toContain(TOKEN);
   });

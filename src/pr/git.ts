@@ -138,9 +138,12 @@ export function commitPatch(options: {
   directory: string;
   message: string;
   fingerprint: string;
+  /** false: only check that the patch applies (dry run), make no commit. */
+  commit?: boolean;
 }): Prepared {
   const { root } = options;
-  const who = identity(root);
+  const commit = options.commit ?? true;
+  const who = commit ? identity(root) : [];
   const scratch = mkdtempSync(join(tmpdir(), "r11y-pr-"));
   const tree = join(scratch, "tree");
   const patchFile = join(scratch, "fix.patch");
@@ -156,6 +159,7 @@ export function commitPatch(options: {
         reason: `the fix does not apply to the base branch (was the scanned code committed and pushed?): ${(error as Error).message}`,
       };
     }
+    if (!commit) return { ok: true, sha: "" };
     git(["apply", "--index", ...dir, patchFile], { cwd: tree });
     const message = `${options.message.trimEnd()}\n\n${TRAILER}: ${options.fingerprint}\n`;
     const messageFile = join(scratch, "message");
@@ -243,6 +247,10 @@ export function commitEvidence(
       git(["update-index", "--add", "--cacheinfo", `100644,${blob},${path}`], { cwd: root, env });
     }
     const tree = git(["write-tree"], { cwd: root, env }).trim();
+    // Same pictures as last time: keep the commit, so the links (and the PR texts) stay the same.
+    if (parent !== null && git(["rev-parse", `${parent}^{tree}`], { cwd: root }).trim() === tree) {
+      return parent;
+    }
     const who = identity(root);
     const args = [...who, "commit-tree", tree, ...(parent === null ? [] : ["-p", parent])];
     return git([...args, "-m", message], { cwd: root }).trim();

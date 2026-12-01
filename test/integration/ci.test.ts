@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { parseBaseline } from "../../src/ci/baseline.ts";
 import { COMMENT_MARKER } from "../../src/ci/report.ts";
 import { listening } from "../../src/ci/server.ts";
+import { fakeGitHub, TOKEN } from "../helpers/fake-github.ts";
 import { type StaticServer, serveStatic } from "../helpers/static-server.ts";
 
 const CLI = resolve("src/cli.ts");
@@ -133,6 +134,37 @@ describe("remedia11y baseline + ci", () => {
     expect(ci.code).toBe(1);
     expect(ci.out).toContain("Failed: 1 new issue.");
     expect(await listening(port)).toBe(false);
+  });
+
+  it("--comment keeps one report comment on the pull request; a refusal is only a warning", async () => {
+    const gh = await fakeGitHub("acme", "shop");
+    try {
+      const event = join(dir, "event.json");
+      writeFileSync(event, JSON.stringify({ pull_request: { number: 5 } }));
+      const env = {
+        GITHUB_TOKEN: TOKEN,
+        GITHUB_API_URL: gh.url,
+        GITHUB_REPOSITORY: "acme/shop",
+        GITHUB_EVENT_PATH: event,
+      };
+      gh.login = null; // an Actions token
+      const first = await cli(["ci", "--comment", "-q"], env);
+      expect(first.code).toBe(1); // image-alt is new again since the update above
+      expect(first.err).toContain("comment created on pull request #5");
+      const second = await cli(["ci", "--comment", "-q"], env);
+      expect(second.err).toContain("comment updated on pull request #5");
+      expect(gh.comments).toHaveLength(1);
+      expect(gh.comments[0]?.body.startsWith(COMMENT_MARKER)).toBe(true);
+      expect(gh.comments[0]?.body).toContain("1 new issue");
+
+      // A fork's pull request: the token may not comment. The check result is unchanged.
+      const refused = await cli(["ci", "--comment", "-q"], { ...env, GITHUB_TOKEN: "read-only" });
+      expect(refused.code).toBe(1);
+      expect(refused.err).toContain("warning: could not comment on the pull request");
+      expect(refused.err).not.toContain("read-only");
+    } finally {
+      await gh.close();
+    }
   });
 
   it("explains a missing baseline and an app that is not running", async () => {
