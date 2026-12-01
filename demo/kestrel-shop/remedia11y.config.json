@@ -1,6 +1,7 @@
 {
   "url": "http://127.0.0.1:4173/",
   "maxPages": 20,
+  "source": { "static": "." },
   "journeys": [
     {
       "name": "contact form errors",

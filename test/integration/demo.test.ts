@@ -63,8 +63,21 @@ describe("full scan of the Kestrel demo shop", () => {
         .filter((i) => i.ruleId === rule)
         .map((i) => i.pages)
         .sort();
-    // Footer link (every page, default) and menu link (every page, menu open) are two issues.
-    expect(pagesOf("link-name")).toEqual([5, 5]);
+    // Each HTML file is edited separately: the footer link and the menu link, copied into five
+    // files, are ten issues on one page each.
+    expect(pagesOf("link-name")).toEqual(Array(10).fill(1));
     expect(pagesOf("image-alt")).toEqual([1, 1, 1]);
+  });
+
+  it("maps every finding to its line in the HTML file (exact)", () => {
+    const unmapped = result.findings.filter(
+      (f) => f.source?.confidence !== "exact" || f.source.method !== "html",
+    );
+    expect(unmapped).toEqual([]);
+    const photo = result.findings.find(
+      (f) =>
+        f.ruleId === "image-alt" && f.pageUrl.endsWith("/product.html") && f.state === "default",
+    );
+    expect(photo?.source?.host).toEqual({ file: "product.html", line: 28, column: 5 });
   });
 });

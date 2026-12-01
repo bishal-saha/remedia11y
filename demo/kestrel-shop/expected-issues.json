@@ -1,6 +1,6 @@
 {
-  "comment": "Everything a full scan of the demo shop (remedia11y.config.json) must find: rule, page path, state and number of failing elements. Exactly these, nothing more. 17 issues after grouping (12 from axe, 5 from remedia11y's own checks).",
-  "issues": 17,
+  "comment": "Everything a full scan of the demo shop (remedia11y.config.json) must find: rule, page path, state and number of failing elements. Exactly these, nothing more. 27 issues after grouping: one per place to edit. The config maps findings to the HTML files (source.static), so the footer link copied into five files is five issues, not one (a React app with one Footer component would have one).",
+  "issues": 27,
   "occurrences": [
     { "rule": "image-alt", "page": "/", "state": "default", "count": 1 },
     { "rule": "color-contrast", "page": "/", "state": "default", "count": 1 },

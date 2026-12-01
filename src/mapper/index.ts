@@ -10,25 +10,38 @@
  *    - the element's JSX is in the project and a JSX element starts on that line → exact;
  *    - the element comes from a library (node_modules) but a project call site is known → call-site;
  *    - a project line without a JSX element on it → heuristic.
+ * 3. HTML (html.ts), for static sites (`source.static`): the element's line in the served file.
  */
 import type { Page } from "playwright";
 import type { Finding, OwnerLocation, SourceMapping } from "../model.ts";
 import { type FiberInfo, readFibers } from "./fiber.ts";
+import { StaticSite } from "./html.ts";
 import { ProjectFiles } from "./jsx-at.ts";
 import { mapByAttribute } from "./map.ts";
 import { creationFrame, Symbolicator } from "./stack.ts";
 
-/** What the stack method needs; one per scan, so maps and files are loaded once. */
+/** One per scan, so maps and files are loaded once. */
 export interface MappingContext {
-  symbolicator: Symbolicator;
-  files: ProjectFiles;
+  /** The stack method (needs a project root). */
+  stack?: { symbolicator: Symbolicator; files: ProjectFiles };
+  /** The HTML method (needs the static site's folder). */
+  html?: StaticSite;
 }
 
-export function mappingContext(root: string, siteUrl: string): MappingContext {
-  return {
-    symbolicator: new Symbolicator({ root, origin: siteUrl }),
-    files: new ProjectFiles(root),
-  };
+export function mappingContext(
+  source: { root?: string | undefined; static?: string | undefined },
+  siteUrl: string,
+): MappingContext | undefined {
+  const { root } = source;
+  const context: MappingContext = {};
+  if (root !== undefined) {
+    context.stack = {
+      symbolicator: new Symbolicator({ root, origin: siteUrl }),
+      files: new ProjectFiles(root),
+    };
+  }
+  if (source.static !== undefined) context.html = new StaticSite(source.static, root);
+  return context.stack === undefined && context.html === undefined ? undefined : context;
 }
 
 export async function mapSources(
@@ -37,29 +50,54 @@ export async function mapSources(
   context?: MappingContext,
 ): Promise<Finding[]> {
   if (findings.length === 0) return [];
-  const byAttribute = await mapByAttribute(page, findings);
-  if (context === undefined) return byAttribute;
+  let mapped = await mapByAttribute(page, findings);
+  if (context?.html !== undefined) mapped = await mapByHtml(mapped, context.html);
+  if (context?.stack === undefined) return mapped;
+  const stack = context.stack;
   const fibers = await readFibers(
     page,
-    byAttribute.map((f) =>
+    mapped.map((f) =>
       f.source === undefined || f.source.method === "attribute" || f.source.method === "ancestor"
         ? f.target
         : null,
     ),
   );
   const out: Finding[] = [];
-  for (const [i, finding] of byAttribute.entries()) {
+  for (const [i, finding] of mapped.entries()) {
     const info = fibers[i];
-    const source = info ? await fromStack(info, finding.source, context) : finding.source;
+    const source = info ? await fromStack(info, finding.source, stack) : finding.source;
     out.push(source === undefined ? finding : { ...finding, source });
   }
   return out;
 }
 
+async function mapByHtml(findings: Finding[], site: StaticSite): Promise<Finding[]> {
+  const out: Finding[] = [];
+  for (const finding of findings) {
+    const ancestry = finding.ancestry[0];
+    if (finding.source?.confidence === "exact" || finding.ancestry.length !== 1 || !ancestry) {
+      out.push(finding);
+      continue;
+    }
+    // Shadow-DOM paths (" >>> ") are not in the served file.
+    const host = ancestry.includes(" >>> ")
+      ? null
+      : await site.locate(finding.pageUrl, ancestry, finding.html);
+    out.push(
+      host === null
+        ? finding
+        : { ...finding, source: { confidence: "exact", method: "html", host, owners: [] } },
+    );
+  }
+  return out;
+}
+
+type StackContext = NonNullable<MappingContext["stack"]>;
+
 async function fromStack(
   info: FiberInfo,
   current: SourceMapping | undefined,
-  context: MappingContext,
+  context: StackContext,
 ): Promise<SourceMapping | undefined> {
   const owners = await ownerLocations(info, context);
   if (current?.confidence === "exact") return { ...current, owners };
@@ -82,7 +120,7 @@ async function fromStack(
 }
 
 /** Each owner's call site, project files only, innermost first; columns from the JSX itself. */
-async function ownerLocations(info: FiberInfo, context: MappingContext): Promise<OwnerLocation[]> {
+async function ownerLocations(info: FiberInfo, context: StackContext): Promise<OwnerLocation[]> {
   const out: OwnerLocation[] = [];
   for (const owner of info.owners) {
     const frame = creationFrame(owner.stack);

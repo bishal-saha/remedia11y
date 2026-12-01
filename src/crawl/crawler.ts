@@ -49,13 +49,8 @@ export async function crawl(config: ScanConfig, options: CrawlOptions = {}): Pro
   if (startUrl === null) throw new Error(`not an http(s) URL: ${config.url}`);
   const log = options.log ?? (() => {});
   const browser = options.browser ?? (await chromium.launch());
-  const tabs: Tabs = {
-    browser,
-    config,
-    ...(config.source.root === undefined
-      ? {}
-      : { mapping: mappingContext(config.source.root, startUrl) }),
-  };
+  const mapping = mappingContext(config.source, startUrl);
+  const tabs: Tabs = { browser, config, ...(mapping === undefined ? {} : { mapping }) };
   const startedAt = new Date().toISOString();
 
   const pages: PageRecord[] = [];
@@ -115,7 +110,7 @@ interface PageScan {
 interface Tabs {
   browser: Browser;
   config: ScanConfig;
-  /** Source mapping through React stacks, when config.source.root is set. */
+  /** Source mapping beyond the loader's attribute (config.source.root / .static). */
   mapping?: MappingContext;
 }
 

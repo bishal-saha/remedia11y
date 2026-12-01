@@ -1,6 +1,6 @@
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ConfigError, DEFAULT_EXCLUDE, loadConfig, parseConfig } from "../../src/config.ts";
 
@@ -111,5 +111,20 @@ describe("loadConfig", () => {
     const file = join(dir, "bad.json");
     writeFileSync(file, "{ url: ");
     expect(() => loadConfig(file, {})).toThrow(/not valid JSON/);
+  });
+});
+
+describe("source folders in a config file", () => {
+  it("are relative to the config file, not to where the command runs", () => {
+    const dir = mkdtempSync(join(tmpdir(), "r11y-config-"));
+    const path = join(dir, "remedia11y.config.json");
+    writeFileSync(
+      path,
+      JSON.stringify({ url: "http://localhost/", source: { root: "../app", static: "public" } }),
+    );
+    expect(loadConfig(path, {}).source).toEqual({
+      root: resolve(dir, "../app"),
+      static: join(dir, "public"),
+    });
   });
 });
