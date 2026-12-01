@@ -1,6 +1,6 @@
 import { type Browser, chromium, type Page } from "playwright";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { checkTrap } from "../../src/checks/keyboard.ts";
+import { checkReachable, checkTrap } from "../../src/checks/keyboard.ts";
 import { walk } from "../../src/checks/tab-walk.ts";
 
 let browser: Browser;
@@ -18,6 +18,11 @@ const ctx = { pageUrl: "http://fixture.test/", state: "default" };
 async function trapFindings(html: string) {
   await page.setContent(html);
   return checkTrap(page, await walk(page, 50), ctx);
+}
+
+async function reachFindings(html: string) {
+  await page.setContent(html);
+  return checkReachable(page, await walk(page, 50), ctx);
 }
 
 describe("checkTrap (2.1.2)", () => {
@@ -78,5 +83,51 @@ describe("checkTrap (2.1.2)", () => {
 
   it("finds nothing on an ordinary page", async () => {
     expect(await trapFindings(`<a href="#a">A</a><button>B</button><input>`)).toEqual([]);
+  });
+});
+
+describe("checkReachable (2.1.1)", () => {
+  it("reports a div with role=button and no tabindex", async () => {
+    const findings = await reachFindings(`
+      <button>Real button</button>
+      <div role="button" id="wish" onclick="void 0"><span>♡</span> Save</div>`);
+    expect(findings.map((f) => [f.ruleId, f.target[0]])).toEqual([["r11y-keyboard", "#wish"]]);
+    expect(findings[0]?.summary).toContain("role=button");
+  });
+
+  it("reports a span with a pointer cursor and a click listener", async () => {
+    const findings = await reachFindings(`
+      <span id="remove" style="cursor:pointer">Remove</span>
+      <script>document.getElementById("remove").addEventListener("click", () => {});</script>`);
+    expect(findings.map((f) => f.target[0])).toEqual(["#remove"]);
+    expect(findings[0]?.summary).toContain("pointer cursor and a click handler");
+  });
+
+  it("reports an onclick attribute", async () => {
+    const findings = await reachFindings(`<p><span id="more" onclick="void 0">More</span></p>`);
+    expect(findings.map((f) => f.target[0])).toEqual(["#more"]);
+  });
+
+  it("leaves alone what is reachable, decorative or managed by a roving tabindex", async () => {
+    const findings = await reachFindings(`
+      <div role="button" tabindex="0">Focusable div</div>
+      <span style="cursor:pointer">Pointer but no handler</span>
+      <label style="cursor:pointer"><input type="checkbox"> Label</label>
+      <a href="#x"><span onclick="void 0">Inside a link</span></a>
+      <div role="button" tabindex="0"><span role="button">Nested in a reachable one</span></div>
+      <div role="tablist">
+        <button role="tab" tabindex="0" aria-selected="true">One</button>
+        <button role="tab" tabindex="-1">Two</button>
+        <span role="tab" tabindex="-1">Three</span>
+      </div>
+      <div role="button" hidden>Hidden</div>
+      <div role="button" aria-disabled="true">Disabled</div>
+      <div inert><div role="button">Inert</div></div>`);
+    expect(findings).toEqual([]);
+  });
+
+  it("says nothing when the walk could not finish", async () => {
+    await page.setContent(`<button>A</button><button>B</button><div role="button">C</div>`);
+    expect(await checkReachable(page, await walk(page, 1), ctx)).toEqual([]);
   });
 });
