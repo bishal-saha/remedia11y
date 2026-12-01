@@ -1,0 +1,112 @@
+/**
+ * Group findings that share a root cause into one Issue.
+ *
+ * The same broken footer link on five pages is one thing to fix, in one source file, so it is one
+ * issue with five occurrences. Two different images without alt text are two issues, even on the
+ * same page. The fingerprint must therefore ignore what varies between copies of the same markup
+ * (list positions, generated ids, text, attribute values like aria-label) and keep what tells
+ * different markup apart (structure, tag, attribute names, stable classes).
+ */
+import { createHash } from "node:crypto";
+import { type Finding, type Impact, impactRank, maxImpact, type WcagInfo } from "./model.ts";
+
+export interface Issue {
+  fingerprint: string;
+  ruleId: string;
+  impact: Impact | null;
+  wcag: WcagInfo;
+  help: string;
+  helpUrl: string;
+  occurrences: Finding[];
+  /** Number of distinct pages the issue appears on. */
+  pages: number;
+}
+
+/**
+ * A class or id that looks machine-made, so it changes between builds or renders:
+ * long digit runs (radix-123), React useId values (:r17:), hex hashes (a1b2c3d4e5) and
+ * CSS-in-JS / CSS-module suffixes (css-1x2y3z, Button_primary__3xYz1).
+ */
+export function looksGenerated(token: string): boolean {
+  if (/\d{3,}/.test(token) || token.includes(":")) return true;
+  if (/^[a-f0-9]{8,}$/i.test(token)) return true;
+  const suffix = /[-_]([a-z0-9]{5,})$/i.exec(token)?.[1];
+  return suffix !== undefined && /\d/.test(suffix);
+}
+
+/** "html > body > main:nth-child(2) > li:nth-child(1) > button" → "html > body > main > li > button". */
+export function normaliseSelector(selector: string): string {
+  return selector
+    .replace(/:nth-(child|of-type)\(\d+\)/g, "")
+    .replace(/#([\w-]+)/g, (whole, id: string) => (looksGenerated(id) ? "" : whole))
+    .replace(/\.([\w-]+)/g, (whole, cls: string) => (looksGenerated(cls) ? "" : whole))
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Attributes whose values describe what the element *is*; every other value is dropped. */
+const KEPT_VALUES = new Set(["type", "role", "class", "name"]);
+
+/** The opening tag's shape: tag + sorted attribute names, values only for KEPT_VALUES. No text. */
+export function htmlSkeleton(html: string): string {
+  const open = /^<\s*([a-z][\w-]*)([^>]*)>/i.exec(html.trim());
+  if (!open) return "";
+  const tag = (open[1] ?? "").toLowerCase();
+  const attrs: string[] = [];
+  for (const match of (open[2] ?? "").matchAll(
+    /([^\s=/>]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s>]+))?/g,
+  )) {
+    const name = (match[1] ?? "").toLowerCase();
+    let value = (match[2] ?? "").replace(/^["']|["']$/g, "");
+    if (!KEPT_VALUES.has(name)) value = "";
+    else if (name === "class") {
+      value = value
+        .split(/\s+/)
+        .filter((c) => c && !looksGenerated(c))
+        .sort()
+        .join(" ");
+    }
+    attrs.push(value ? `${name}=${value}` : name);
+  }
+  return `<${tag} ${attrs.sort().join(" ")}>`.replace(" >", ">");
+}
+
+export function fingerprint(finding: Finding): string {
+  const parts = [
+    finding.ruleId,
+    finding.ancestry.map(normaliseSelector).join(" >>> "),
+    htmlSkeleton(finding.html),
+  ];
+  return createHash("sha256").update(parts.join("\n")).digest("hex").slice(0, 16);
+}
+
+export function groupFindings(findings: readonly Finding[]): Issue[] {
+  const byPrint = new Map<string, Finding[]>();
+  for (const finding of findings) {
+    const key = fingerprint(finding);
+    const list = byPrint.get(key);
+    if (list) list.push(finding);
+    else byPrint.set(key, [finding]);
+  }
+  const issues: Issue[] = [];
+  for (const [print, occurrences] of byPrint) {
+    const first = occurrences[0] as Finding;
+    issues.push({
+      fingerprint: print,
+      ruleId: first.ruleId,
+      impact: maxImpact(occurrences.map((o) => o.impact)),
+      wcag: first.wcag,
+      help: first.help,
+      helpUrl: first.helpUrl,
+      occurrences,
+      pages: new Set(occurrences.map((o) => o.pageUrl)).size,
+    });
+  }
+  return issues.sort(
+    (a, b) =>
+      impactRank(b.impact) - impactRank(a.impact) ||
+      b.occurrences.length - a.occurrences.length ||
+      a.ruleId.localeCompare(b.ruleId) ||
+      a.fingerprint.localeCompare(b.fingerprint),
+  );
+}
