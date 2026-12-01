@@ -28,8 +28,10 @@ export interface Finding {
   pageUrl: string;
   /** "default", "toggle: <name>" or "journey: <name>". */
   state: string;
-  /** axe selector path; more than one entry means iframe or shadow-DOM hops. */
+  /** axe's shortest unique selector; one entry per iframe hop, shadow-DOM hops joined by " >>> ". */
   target: string[];
+  /** Full structural path ("html > body > main:nth-child(2) > img"), same hop rules; used for grouping. */
+  ancestry: string[];
   /** Outer HTML snippet of the element, as axe reports it. */
   html: string;
   /** axe's explanation of what is wrong with this element. */
