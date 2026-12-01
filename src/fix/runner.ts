@@ -656,6 +656,20 @@ async function draftOne(issue: Issue, site: Site, drafting: Drafting): Promise<F
     };
   }
   const owners = issue.source.owners;
+  // One draft describes one element: an issue that groups several elements written separately
+  // (two <img> on one line) needs one text each.
+  const hosts = new Set(
+    issue.occurrences.map((o) =>
+      o.source?.host ? `${o.source.host.line}:${o.source.host.column}` : "",
+    ),
+  );
+  if (hosts.size > 1) {
+    return {
+      issue,
+      kind: "needs-text",
+      reason: `it covers ${hosts.size} elements written separately on one line: each needs its own words`,
+    };
+  }
   const first = issue.occurrences[0] as Finding;
   const selector = first.target.length === 1 ? (first.target[0] ?? "") : "";
   if (selector === "" || selector.includes(" >>> ")) {
