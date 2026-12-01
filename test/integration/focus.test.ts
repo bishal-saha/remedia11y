@@ -21,7 +21,9 @@ async function focusFindings(html: string): Promise<Finding[]> {
   await page.setContent(html);
   const findings: Finding[] = [];
   await walk(page, 50, async (stop) => {
-    findings.push(...(await inspectFocus(page, stop, ctx, { focusVisible: true })));
+    findings.push(
+      ...(await inspectFocus(page, stop, ctx, { focusVisible: true, focusNotObscured: true })),
+    );
   });
   return findings;
 }
@@ -75,9 +77,62 @@ describe("focus visible (2.4.7)", () => {
       <button>A</button><button>B</button><button>C</button>`);
     const findings: Finding[] = [];
     const result = await walk(page, 20, async (stop) => {
-      findings.push(...(await inspectFocus(page, stop, ctx, { focusVisible: true })));
+      findings.push(
+        ...(await inspectFocus(page, stop, ctx, { focusVisible: true, focusNotObscured: true })),
+      );
     });
     expect(result.analysis.kind).toBe("cycle");
     expect(findings).toHaveLength(3);
+  });
+});
+
+describe("focus not obscured (2.4.11)", () => {
+  it("reports a link a fixed cookie banner covers completely", async () => {
+    const findings = await focusFindings(`
+      <style>
+        main { height: 1200px; }
+        .cookies { position: fixed; left: 0; right: 0; bottom: 0; height: 90px; background: #222;
+          color: #fff; }
+      </style>
+      <main><a href="#top">Top</a></main>
+      <footer><a href="#social" id="social">Follow us</a></footer>
+      <div class="cookies" id="cookies">We use cookies.</div>`);
+    expect(summary(findings)).toEqual([["r11y-focus-not-obscured", "#social"]]);
+    expect(findings[0]?.summary).toContain("completely covered by #cookies");
+  });
+
+  it("passes a partly covered element (that is 2.4.12, level AAA)", async () => {
+    const findings = await focusFindings(`
+      <a href="#x" id="half" style="position:absolute; top:100px; left:150px; width:200px;
+        display:block">Half under the bar</a>
+      <div style="position:fixed; top:80px; left:0; width:200px; height:60px; background:#eee">
+        Fixed bar</div>`);
+    expect(findings).toEqual([]);
+  });
+
+  it("passes a sticky header page and a custom switch whose real input is transparent", async () => {
+    const findings = await focusFindings(`
+      <style>
+        header { position: sticky; top: 0; background: #fff; height: 50px; }
+        main { height: 1500px; padding-top: 20px; }
+        .switch { position: relative; display: inline-block; width: 40px; height: 20px; }
+        .switch input { position: absolute; inset: 0; opacity: 0; margin: 0; }
+        .switch span { position: absolute; inset: 0; background: #ccc; }
+        .switch input:focus-visible + span { outline: 2px solid #1a5fb4; }
+      </style>
+      <header><a href="#home">Home</a></header>
+      <main>
+        <label class="switch"><input type="checkbox" aria-label="Dark mode"><span></span></label>
+        <p style="margin-top: 1200px"><a href="#far">Far down</a></p>
+      </main>`);
+    expect(findings).toEqual([]);
+  });
+
+  it("reports only 2.4.11 when the cover also hides the ring", async () => {
+    const findings = await focusFindings(`
+      <a href="#x" id="under" style="position:absolute; top:100px; left:100px">Under</a>
+      <div id="cover" style="position:fixed; top:50px; left:0; width:400px; height:150px;
+        background:#eee">Cover</div>`);
+    expect(summary(findings)).toEqual([["r11y-focus-not-obscured", "#under"]]);
   });
 });
