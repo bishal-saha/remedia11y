@@ -22,7 +22,8 @@ export class EditError extends Error {
 
 /** Apply non-overlapping edits to one text. */
 export function applyEdits(text: string, edits: readonly Omit<TextEdit, "file">[]): string {
-  const sorted = [...edits].sort((a, b) => a.start - b.start);
+  // By start; at the same start an insertion (empty range) goes before a replacement.
+  const sorted = [...edits].sort((a, b) => a.start - b.start || a.end - b.end);
   let out = "";
   let at = 0;
   for (const edit of sorted) {
