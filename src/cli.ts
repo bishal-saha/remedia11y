@@ -1,0 +1,157 @@
+#!/usr/bin/env node
+/**
+ * remedia11y command line.
+ *
+ * Exit codes: 0 no issues · 1 issues found · 2 scan incomplete (pages or states failed, or a
+ * limit was hit) · 3 bad arguments, bad config or an unexpected error.
+ */
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
+import { Command, InvalidArgumentError } from "commander";
+import { ConfigError, loadConfig } from "./config.ts";
+import { groupFindings } from "./group.ts";
+import { VERSION } from "./index.ts";
+import { type IssueStatus, Register } from "./register.ts";
+import { renderSummary, toJson } from "./report.ts";
+
+export const EXIT = { clean: 0, issues: 1, incomplete: 2, error: 3 } as const;
+const DEFAULT_CONFIG = "remedia11y.config.json";
+const DEFAULT_DB = ".remedia11y/register.db";
+
+function positiveInt(value: string): number {
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 0) throw new InvalidArgumentError("expected a whole number");
+  return n;
+}
+
+interface ScanOptions {
+  config?: string;
+  db: string;
+  store: boolean;
+  json?: string;
+  maxPages?: number;
+  maxDepth?: number;
+  autoStates: boolean;
+  quiet?: boolean;
+}
+
+async function scanCommand(url: string | undefined, options: ScanOptions): Promise<number> {
+  const configPath = options.config ?? (existsSync(DEFAULT_CONFIG) ? DEFAULT_CONFIG : undefined);
+  const config = loadConfig(configPath, {
+    url,
+    maxPages: options.maxPages,
+    maxDepth: options.maxDepth,
+    // Commander sets autoStates=true unless --no-auto-states; only pass it when switched off.
+    autoStates: options.autoStates ? undefined : false,
+  });
+  const log = options.quiet ? undefined : (message: string) => console.error(message);
+  // Loaded only when scanning: Playwright and axe take seconds to import, --help should not.
+  const { crawl } = await import("./crawl/crawler.ts");
+  const result = await crawl(config, log === undefined ? {} : { log });
+  const issues = groupFindings(result.findings);
+
+  let summary: ReturnType<Register["recordScan"]> | undefined;
+  if (options.store) {
+    mkdirSync(dirname(options.db), { recursive: true });
+    const register = new Register(options.db);
+    try {
+      summary = register.recordScan(result, issues);
+    } finally {
+      register.close();
+    }
+  }
+  const report = { version: VERSION, result, issues, ...(summary ? { summary } : {}) };
+  process.stdout.write(renderSummary(report));
+  if (options.json !== undefined) {
+    writeFileSync(options.json, `${JSON.stringify(toJson(report), null, 2)}\n`);
+  }
+  if (!result.complete) return EXIT.incomplete;
+  return issues.length > 0 ? EXIT.issues : EXIT.clean;
+}
+
+function issuesCommand(options: { db: string; status?: IssueStatus; csv?: boolean }): number {
+  if (!existsSync(options.db)) {
+    console.error(`no register at ${options.db}; run "remedia11y scan" first`);
+    return EXIT.error;
+  }
+  const register = new Register(options.db);
+  try {
+    const filter = options.status ? { status: options.status } : {};
+    if (options.csv) {
+      process.stdout.write(register.exportCsv(filter));
+      return EXIT.clean;
+    }
+    const rows = register.listIssues(filter);
+    for (const row of rows) {
+      process.stdout.write(
+        `${row.status.padEnd(9)} ${(row.impact ?? "-").padEnd(9)} ${row.ruleId.padEnd(18)} ${String(
+          row.pages,
+        ).padStart(3)} pages  ${row.fingerprint}  ${row.examplePage}\n`,
+      );
+    }
+    process.stdout.write(`${rows.length} issue${rows.length === 1 ? "" : "s"}\n`);
+    return EXIT.clean;
+  } finally {
+    register.close();
+  }
+}
+
+export function buildProgram(setExit: (code: number) => void): Command {
+  const program = new Command()
+    .name("remedia11y")
+    .description("Find WCAG 2.2 issues in a running web app and track them in an issue register.")
+    .version(VERSION)
+    .exitOverride()
+    .configureOutput({ writeErr: (text) => process.stderr.write(text) });
+
+  program
+    .command("scan")
+    .description("crawl a site, open its interactive states and run accessibility checks")
+    .argument("[url]", "start URL (or set url in the config file)")
+    .option("-c, --config <file>", `config file (default: ${DEFAULT_CONFIG} if present)`)
+    .option("--db <file>", "issue register file", DEFAULT_DB)
+    .option("--no-store", "do not write to the issue register")
+    .option("--json <file>", "also write the full result as JSON")
+    .option("--max-pages <n>", "stop after this many pages", positiveInt)
+    .option("--max-depth <n>", "follow links this many clicks deep", positiveInt)
+    .option("--no-auto-states", "do not open menus, disclosures and dialogs automatically")
+    .option("-q, --quiet", "no progress lines on stderr")
+    .action(async (url: string | undefined, options: ScanOptions) => {
+      setExit(await scanCommand(url, options));
+    });
+
+  program
+    .command("issues")
+    .description("list the issues in the register")
+    .option("--db <file>", "issue register file", DEFAULT_DB)
+    .option("--status <status>", "open, reopened or gone")
+    .option("--csv", "print the register as CSV")
+    .action((options: { db: string; status?: IssueStatus; csv?: boolean }) => {
+      setExit(issuesCommand(options));
+    });
+
+  return program;
+}
+
+/** Parse argv, run the command, return the exit code. Never calls process.exit itself. */
+export async function main(argv: readonly string[]): Promise<number> {
+  let code: number = EXIT.clean;
+  try {
+    await buildProgram((c) => {
+      code = c;
+    }).parseAsync([...argv], { from: "user" });
+  } catch (error) {
+    const commanderCode = (error as { code?: string }).code;
+    if (commanderCode === "commander.helpDisplayed" || commanderCode === "commander.version") {
+      return EXIT.clean;
+    }
+    if (commanderCode?.startsWith("commander.")) return EXIT.error;
+    console.error(error instanceof ConfigError ? error.message : `error: ${String(error)}`);
+    return EXIT.error;
+  }
+  return code;
+}
+
+if (import.meta.main) {
+  process.exitCode = await main(process.argv.slice(2));
+}
