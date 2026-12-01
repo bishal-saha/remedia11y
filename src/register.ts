@@ -17,7 +17,7 @@
 import { DatabaseSync } from "node:sqlite";
 import type { ScanResult } from "./crawl/crawler.ts";
 import { fixLocation, type Issue } from "./group.ts";
-import type { Impact, SourceMapping, WcagInfo } from "./model.ts";
+import { formatLocation, type Impact, type SourceMapping, type WcagInfo } from "./model.ts";
 
 export type IssueStatus = "open" | "gone" | "reopened";
 
@@ -342,6 +342,10 @@ export class Register {
       "first_seen_scan",
       "last_seen_scan",
       "help_url",
+      "source",
+      "source_confidence",
+      "source_method",
+      "call_sites",
     ];
     const lines = this.listIssues(filter).map((i) =>
       [
@@ -359,6 +363,10 @@ export class Register {
         i.firstSeenScan,
         i.lastSeenScan,
         i.helpUrl,
+        i.source?.host ? formatLocation(i.source.host) : "",
+        i.source?.confidence ?? "",
+        i.source?.method ?? "",
+        (i.source?.owners ?? []).map((o) => `${o.component}@${formatLocation(o.at)}`).join(" "),
       ]
         .map(csvCell)
         .join(","),

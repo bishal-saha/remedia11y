@@ -192,12 +192,29 @@ describe("CSV export", () => {
     const [header, row, end] = register.exportCsv().split("\n");
     expect(header).toBe(
       "fingerprint,status,rule,impact,wcag_criteria,wcag_level,en_301_549,pages,occurrences," +
-        "example_page,example_target,first_seen_scan,last_seen_scan,help_url",
+        "example_page,example_target,first_seen_scan,last_seen_scan,help_url," +
+        "source,source_confidence,source_method,call_sites",
     );
     expect(row).toMatch(
       /^[0-9a-f]{16},open,image-alt,critical,1\.1\.1,A,9\.1\.1\.1,1,1,http:\/\/shop\.test\/,\.hero,1,1,https:/,
     );
+    expect(row?.endsWith(",,,,")).toBe(true); // not mapped
     expect(end).toBe("");
+  });
+
+  it("adds where to fix each issue when it was mapped", () => {
+    const register = new Register(":memory:");
+    const mapped = finding("", {
+      source: {
+        confidence: "exact",
+        method: "stack",
+        host: { file: "components/Card.tsx", line: 9, column: 7 },
+        owners: [{ component: "Card", at: { file: "app/page.tsx", line: 9, column: 7 } }],
+      },
+    });
+    record(register, scan([""], [mapped]));
+    const row = register.exportCsv().split("\n")[1];
+    expect(row?.endsWith(",components/Card.tsx:9:7,exact,stack,Card@app/page.tsx:9:7")).toBe(true);
   });
 
   it("quotes cells that need it and defuses spreadsheet formulas", () => {

@@ -1,7 +1,7 @@
 /** Turn a scan into something a person (terminal) or a program (JSON) can read. */
 import type { ScanResult } from "./crawl/crawler.ts";
 import type { Issue } from "./group.ts";
-import type { Impact } from "./model.ts";
+import { formatLocation, type Impact, type SourceMapping } from "./model.ts";
 import type { ScanSummary } from "./register.ts";
 
 export const VERSION_LABEL = "remedia11y";
@@ -47,7 +47,10 @@ export function renderSummary(input: ReportInput): string {
   if (summary !== undefined) {
     issueLine += ` · new ${summary.newIssues} · reopened ${summary.reopened} · gone ${summary.gone}`;
   }
-  lines.push(issueLine, "");
+  lines.push(issueLine);
+  const mapped = mappingCounts(issues);
+  if (mapped !== null) lines.push(mapped);
+  lines.push("");
 
   const listed = issues.slice(0, top);
   // Custom rule ids (r11y-no-keyboard-trap) are longer than axe's: size the column to fit.
@@ -68,6 +71,7 @@ export function renderSummary(input: ReportInput): string {
       const state = first.state === "default" ? "" : `  [${first.state}]`;
       lines.push(`            ${first.pageUrl}  ${first.target.join(" ")}${state}`);
     }
+    if (issue.source !== undefined) lines.push(`            ${describeSource(issue.source)}`);
   }
   if (issues.length > top) lines.push(`  … and ${issues.length - top} more (remedia11y issues)`);
   if (issues.length > 0) lines.push("");
@@ -79,6 +83,35 @@ export function renderSummary(input: ReportInput): string {
     "Automated checks find only part of WCAG 2.2; keyboard use, meaning and many criteria still need a person.",
   );
   return `${lines.map(printable).join("\n")}\n`;
+}
+
+/**
+ * One line on where to fix an issue:
+ *   source components/Card.tsx:9:7 (exact) · used at app/page.tsx:9:7 (ProductCard)
+ *   source in a library · used at app/layout.tsx:17:13 (LinkComponent)
+ *   source app/page.tsx:12 (guess, not fixed automatically)
+ */
+export function describeSource(source: SourceMapping): string {
+  const owner = source.owners[0];
+  const usedAt =
+    owner === undefined ? null : `used at ${formatLocation(owner.at)} (${owner.component})`;
+  const where =
+    source.host === null
+      ? "source in a library"
+      : `source ${formatLocation(source.host)} (${
+          source.confidence === "heuristic" ? "guess, not fixed automatically" : "exact"
+        })`;
+  return usedAt === null ? where : `${where} · ${usedAt}`;
+}
+
+/** "Mapped to source: 25 exact, 2 call-site, 1 guess, 3 unmapped"; null when nothing was mapped. */
+function mappingCounts(issues: readonly { source?: SourceMapping }[]): string | null {
+  const count = (c: string) => issues.filter((i) => i.source?.confidence === c).length;
+  const unmapped = issues.filter((i) => i.source === undefined).length;
+  if (unmapped === issues.length) return null;
+  return `Mapped to source: ${count("exact")} exact, ${count("call-site")} call-site, ${count(
+    "heuristic",
+  )} guess, ${unmapped} unmapped`;
 }
 
 /** A stable, documented JSON shape for CI and other tools. */

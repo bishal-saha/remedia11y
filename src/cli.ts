@@ -142,6 +142,16 @@ export function buildProgram(setExit: (code: number) => void): Command {
     });
 
   program
+    .command("init")
+    .description("show how to set up source mapping for a project (changes nothing)")
+    .argument("[dir]", "the project folder", ".")
+    .action(async (dir: string) => {
+      const { initInstructions } = await import("./init.ts");
+      console.log(initInstructions(dir));
+      setExit(EXIT.clean);
+    });
+
+  program
     .command("issues")
     .description("list the issues in the register")
     .option("--db <file>", "issue register file", DEFAULT_DB)

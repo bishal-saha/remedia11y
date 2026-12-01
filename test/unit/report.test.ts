@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { ScanResult } from "../../src/crawl/crawler.ts";
 import { groupFindings } from "../../src/group.ts";
 import type { Finding } from "../../src/model.ts";
-import { printable, renderSummary, toJson } from "../../src/report.ts";
+import { describeSource, printable, renderSummary, toJson } from "../../src/report.ts";
 
 const base: Finding = {
   ruleId: "image-alt",
@@ -112,5 +112,35 @@ describe("toJson", () => {
     ]);
     expect(json.register).toBeNull();
     expect((json.issues as { occurrences: unknown[] }[])[0]?.occurrences).toHaveLength(1);
+  });
+});
+
+describe("describeSource", () => {
+  const at = (file: string, line: number, column = 7) => ({ file, line, column });
+  it("says where to fix, how sure it is, and where the component is used", () => {
+    expect(
+      describeSource({
+        confidence: "exact",
+        method: "attribute",
+        host: at("components/Card.tsx", 9),
+        owners: [{ component: "ProductCard", at: at("app/page.tsx", 9) }],
+      }),
+    ).toBe("source components/Card.tsx:9:7 (exact) · used at app/page.tsx:9:7 (ProductCard)");
+    expect(
+      describeSource({
+        confidence: "call-site",
+        method: "stack",
+        host: null,
+        owners: [{ component: "LinkComponent", at: at("app/layout.tsx", 17, 13) }],
+      }),
+    ).toBe("source in a library · used at app/layout.tsx:17:13 (LinkComponent)");
+    expect(
+      describeSource({
+        confidence: "heuristic",
+        method: "search",
+        host: at("a.tsx", 3, 0),
+        owners: [],
+      }),
+    ).toBe("source a.tsx:3 (guess, not fixed automatically)");
   });
 });
