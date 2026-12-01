@@ -54,8 +54,66 @@ describe("crawl", () => {
         status: "error",
         error: "HTTP 404",
         states: [],
+        stateErrors: [],
       },
     ]);
+    expect(result.complete).toBe(false);
+  });
+});
+
+describe("crawl with interactive states", () => {
+  it("finds issues that exist only while a control is open or after a journey", async () => {
+    const config = parseConfig({
+      url: server.url,
+      journeys: [
+        {
+          name: "contact form errors",
+          path: "/contact.html",
+          steps: [
+            { fill: { selector: "#email", value: "not-an-email" } },
+            { click: "#send" },
+            { waitFor: "#email-error:not([hidden])" },
+          ],
+        },
+      ],
+    });
+    const result = await crawl(config, { browser });
+    const product = result.pages.find((p) => p.url.endsWith("/product.html"));
+    expect(product?.states).toEqual([
+      "default",
+      "toggle: Menu",
+      "toggle: Size guide",
+      "toggle: Join the newsletter",
+    ]);
+    const contact = result.pages.find((p) => p.url.endsWith("/contact.html"));
+    expect(contact?.states).toEqual(["default", "toggle: Menu", "journey: contact form errors"]);
+    expect(result.complete).toBe(true);
+
+    const inState = (state: string) =>
+      result.findings
+        .filter((f) => f.state === state && f.pageUrl.endsWith("/product.html"))
+        .map((f) => f.ruleId);
+    expect(inState("toggle: Menu")).toEqual(["link-name"]);
+    expect(inState("toggle: Size guide")).toEqual(["image-alt"]);
+    expect(inState("toggle: Join the newsletter")).toEqual(["label"]);
+    expect(
+      result.findings
+        .filter((f) => f.state === "journey: contact form errors")
+        .map((f) => f.ruleId),
+    ).toEqual(["color-contrast"]);
+  });
+
+  it("records a journey that fails instead of crashing, and marks the scan incomplete", async () => {
+    const config = parseConfig({
+      url: server.url,
+      maxDepth: 0,
+      timeoutMs: 1_000,
+      journeys: [{ name: "broken", path: "/contact.html", steps: [{ click: "#no-such-button" }] }],
+    });
+    const result = await crawl(config, { browser });
+    const contact = result.pages.find((p) => p.url.endsWith("/contact.html"));
+    expect(contact).toMatchObject({ depth: -1, states: [] });
+    expect(contact?.stateErrors[0]).toMatch(/^journey: broken: /);
     expect(result.complete).toBe(false);
   });
 });
