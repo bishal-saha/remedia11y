@@ -21,6 +21,8 @@ export interface AttributeRange {
   name: string;
   /** Literal value, or null for an expression (`{…}`) or no value. */
   value: string | null;
+  /** For `name={identifier}`: the identifier (JSX only). */
+  identifier?: string;
   start: number;
   end: number;
 }
@@ -84,9 +86,12 @@ export function jsxElementAt(code: string, file: string, offset: number): Elemen
           if (attr.type !== "JSXAttribute") continue;
           const attrName = attr.name as AstNode;
           const attrValue = attr.value as AstNode | null;
+          const expression =
+            attrValue?.type === "JSXExpressionContainer" ? (attrValue.expression as AstNode) : null;
           attributes.push({
             name: String(attrName.name),
             value: attrValue?.type === "StringLiteral" ? String(attrValue.value) : null,
+            ...(expression?.type === "Identifier" ? { identifier: String(expression.name) } : {}),
             start: attr.start as number,
             end: attr.end as number,
           });
@@ -185,4 +190,48 @@ export function attributeRemoval(
   attr: AttributeRange,
 ): { start: number; end: number } {
   return { start: trimBack(text, attr.start), end: attr.end };
+}
+
+/**
+ * The props a component destructures, for the function that contains `offset`:
+ * `function Card({ name, alt })` → ["name", "alt"]. null when it is not destructured (or no
+ * function contains it): then an identifier cannot be told apart from a local variable.
+ */
+export function enclosingProps(code: string, file: string, offset: number): string[] | null {
+  let program: unknown;
+  try {
+    program = parseJs(code, {
+      sourceType: "module",
+      plugins: /\.tsx$/i.test(file) ? ["jsx", "typescript"] : ["jsx"],
+    }).program;
+  } catch {
+    return null;
+  }
+  let best: AstNode | null = null;
+  const stack: unknown[] = [program];
+  while (stack.length > 0) {
+    const value = stack.pop();
+    if (value === null || typeof value !== "object") continue;
+    if (Array.isArray(value)) {
+      stack.push(...value);
+      continue;
+    }
+    const node = value as AstNode;
+    const isFunction = /^(FunctionDeclaration|FunctionExpression|ArrowFunctionExpression)$/.test(
+      node.type,
+    );
+    if (isFunction && (node.start ?? 0) <= offset && offset < (node.end ?? 0)) {
+      // Innermost wins: a later (deeper) match has a later start.
+      if (best === null || (node.start ?? 0) >= (best.start ?? 0)) best = node;
+    }
+    for (const [key, child] of Object.entries(node)) {
+      if (key !== "loc" && child !== null && typeof child === "object") stack.push(child);
+    }
+  }
+  const param = (best?.params as AstNode[] | undefined)?.[0];
+  if (param?.type !== "ObjectPattern") return null;
+  return (param.properties as AstNode[])
+    .filter((p) => p.type === "ObjectProperty")
+    .map((p) => (p.key as AstNode).name)
+    .filter((name): name is string => typeof name === "string");
 }
