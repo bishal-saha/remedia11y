@@ -16,9 +16,15 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
-    "test": "vitest run"
+    "typecheck": "tsc -p tsconfig.json",
+    "lint": "biome check .",
+    "fmt": "biome check --write .",
+    "test": "vitest run",
+    "test:integration": "vitest run --config vitest.integration.config.ts",
+    "check": "npm run typecheck && npm run lint && npm run test"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.9",
     "@types/node": "24.19.4",
     "typescript": "7.0.2",
     "vitest": "5.1.2"
