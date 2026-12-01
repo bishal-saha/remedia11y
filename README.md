@@ -3,9 +3,10 @@
 Finds accessibility (WCAG 2.2) issues in a running web app, traces each one to the source code that
 produced it, proposes a verified fix and opens a pull request. No overlays, no compliance claims.
 
-**Status:** phase 3 of 8. What works today: scanning, interactive states, axe plus five checks
-of remedia11y's own, the issue register, and mapping every finding to the source line that
-renders it. Fixes and pull requests come in later phases.
+**Status:** phase 4 of 8. What works today: scanning, interactive states, axe plus five checks
+of remedia11y's own, the issue register, mapping every finding to the source line that renders
+it, and **verified fixes** for the mechanical rules (no LLM). Fixes that need words (alt text,
+names, labels) and pull requests come in later phases.
 
 ## What it does
 
@@ -97,6 +98,47 @@ the link. These are small fixtures written for the job; numbers on real apps com
 Grouping uses the fix location: identical cards from one component are one issue; the same footer
 copied into five HTML files is five (five edits). When a line moves because someone edited the
 file above it, the register still recognises the issue.
+
+## Verified fixes: `remedia11y fix`
+
+```bash
+remedia11y fix --config remedia11y.config.json            # dry run: patches in .remedia11y/fixes/
+remedia11y fix --config remedia11y.config.json --apply    # write the verified fixes
+```
+
+For each issue it can fix, remedia11y edits your file, reopens the same page state in the
+browser (the same menu, journey or 320 px window), and keeps the edit only if **all four** hold:
+
+1. the issue is gone;
+2. nothing new appeared, there or on any other scanned page;
+3. the accessibility tree changed only where intended;
+4. no pixel moved outside what the fix may touch (pixelmatch; a reflow fix may only change the
+   320 px layout, the desktop view must stay identical).
+
+Then it puts the file back. A dry run leaves your files exactly as they were and writes each
+verified fix as a patch; `--apply` writes them all, after checking them once more together. Files
+with uncommitted changes are refused (`--allow-dirty`), backups are restored on Ctrl+C, and a run
+that crashed is cleaned up by the next one.
+
+| Rule | Codemod (no LLM) |
+|---|---|
+| `html-has-lang` | `<html lang="…">`, the language most pages already use (or `--lang`) |
+| `r11y-keyboard` | clickable `<div>` → `<button type="button">`; in JSX, if that changes the look: `tabIndex={0}` + Enter/Space |
+| `color-contrast` | the CSS text colour, same hue, darkened or lightened just enough |
+| `r11y-focus-visible` | `X:focus { outline: none }` → only for mouse focus (`:focus:not(:focus-visible)`) |
+| `r11y-reflow` | `max-width` next to a fixed `width` |
+
+CSS fixes find the rule through the browser's DevTools protocol (static files directly; compiled
+CSS through its source map, then by its exact selector).
+
+Not fixed automatically, on purpose: anything needing **words** (alt text, button and link names,
+labels: phase 5 drafts them for review), composite widgets (menus, grids, tabs, drag and drop,
+rich text, live regions), and anything not mapped `exact`.
+
+On the Kestrel demo: 27 issues → 5 fixed and verified, 1 rejected (a real `<button>` looks
+different and pushes the page; static HTML has no other safe fix), 17 need text, 4 need a person.
+On the Next fixture, the clickable `<div>` gets the keyboard fallback, verified through Turbopack's
+hot reload.
 
 ## Quick start
 
