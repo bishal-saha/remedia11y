@@ -102,3 +102,32 @@ describe("pixelChanges / lineDiff", () => {
     expect(lineDiff("a\nb\nb", "b\nc\nb")).toEqual({ removed: ["a"], added: ["c"] });
   });
 });
+
+describe("tree check (review p4-s10)", () => {
+  const add = finding("r11y-keyboard", "div", '<div role="button">Add</div>');
+  const base: StateCapture = {
+    findings: [add],
+    aria: '- text: Add\n- button "Add to cart"',
+    shot: shot(),
+    boxes: [],
+  };
+  const t = { loose: looseFingerprint(add), ruleId: "r11y-keyboard", text: "Add" };
+
+  it("does not accept a line that merely contains the text", () => {
+    const after: StateCapture = {
+      ...base,
+      findings: [],
+      aria: '- button "Add"\n- button "Add to basket"',
+    };
+    expect(compareStates(base, after, t, element).reasons).toEqual([
+      'the accessibility tree changed elsewhere: - button "Add to cart"',
+    ]);
+  });
+
+  it("rejects a fix that makes the element disappear", () => {
+    const after: StateCapture = { ...base, findings: [], aria: '- button "Add to cart"' };
+    expect(compareStates(base, after, t, element).reasons).toEqual([
+      "the fixed element is gone from the accessibility tree",
+    ]);
+  });
+});

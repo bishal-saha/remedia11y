@@ -57,6 +57,8 @@ interface CdpRule {
       important?: boolean;
       range?: Range;
       disabled?: boolean;
+      /** false: the browser could not parse it, so it does not apply. */
+      parsedOk?: boolean;
     }[];
   };
 }
@@ -104,7 +106,7 @@ export async function locateDeclaration(
       .map((m) => m.rule)
       .flatMap((rule) =>
         rule.style.cssProperties
-          .filter((p) => p.name === property && p.range && !p.disabled)
+          .filter((p) => p.name === property && p.range && !p.disabled && p.parsedOk !== false)
           .map((p) => ({ rule, declaration: p })),
       );
     const winner =

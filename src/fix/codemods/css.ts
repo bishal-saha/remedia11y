@@ -4,7 +4,7 @@
  * several parts) rather than guess.
  */
 import { fixContrast, parseColor, parseContrastSummary, toHex } from "../color.ts";
-import type { CssDeclaration } from "../css.ts";
+import { type CssDeclaration, cssRules } from "../css.ts";
 import type { TextEdit } from "../model.ts";
 import type { CodemodResult } from "./markup.ts";
 
@@ -85,8 +85,11 @@ export function focusVisibleSelector(decl: CssDeclaration, text: string): Codemo
   const after = text.slice(end).match(/^\s*;/)?.[0];
   if (after) end += after.length;
   while (start > 0 && /[ \t]/.test(text[start - 1] ?? "")) start--;
-  const close = text.indexOf("}", end);
-  if (close < 0) return { reason: "unclosed rule" };
+  // The end of this rule (not of a nested block inside it, nor a "}" in a comment).
+  const rule = cssRules(text).find((r) => r.bodyStart <= decl.start && decl.end <= r.bodyEnd);
+  if (rule === undefined)
+    return { reason: "the rule is nested or could not be read: a person should edit it" };
+  const close = rule.bodyEnd;
   const mouseOnly = selectors.map((s) => s.replace(PLAIN_FOCUS, ":focus:not(:focus-visible)"));
   const edits: TextEdit[] = [
     { file: decl.file, start, end, text: "" },

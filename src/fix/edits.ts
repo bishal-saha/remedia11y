@@ -94,7 +94,8 @@ export class Workspace {
 
   constructor(options: WorkspaceOptions) {
     this.root = realpathSync(resolve(options.root));
-    this.#dir = resolve(options.stateDir, "backup");
+    // One backup folder per project: a run on another project never touches this one's backups.
+    this.#dir = resolve(options.stateDir, "backup", sha(this.root).slice(0, 16));
     this.#allowDirty = options.allowDirty ?? false;
     process.on("exit", this.#onExit);
     process.on("SIGINT", this.#onSignal);
@@ -121,13 +122,29 @@ export class Workspace {
     return this.#backups.get(path)?.original.toString("utf8") ?? readFileSync(path, "utf8");
   }
 
-  /** Apply edits to one file (all edits must name it); returns the before and after text. */
-  edit(file: string, edits: readonly TextEdit[]): { before: string; after: string } {
+  /**
+   * Apply edits to one file (all edits must name it); returns the before and after text.
+   * `expected`: the text the edits were computed from. If the file holds anything else now (the
+   * developer saved it meanwhile, or an earlier edit is still in it), the offsets would land in
+   * the wrong place, so nothing is written.
+   */
+  edit(
+    file: string,
+    edits: readonly TextEdit[],
+    expected?: string,
+  ): { before: string; after: string } {
     const path = this.path(file);
     const current = readFileSync(path);
     const text = current.toString("utf8");
     if (!Buffer.from(text, "utf8").equals(current)) {
       throw new EditError(`${file} is not plain UTF-8 text`);
+    }
+    if (expected !== undefined && text !== expected) {
+      throw new EditError(`${file} changed while remedia11y was working on it`);
+    }
+    const previous = this.#backups.get(path);
+    if (previous !== undefined && sha(current) !== previous.written) {
+      throw new EditError(`${file} was changed by someone else during the run`);
     }
     if (!this.#backups.has(path)) {
       if (!this.#allowDirty && this.#dirty(path)) {
@@ -143,21 +160,52 @@ export class Workspace {
     return { before: text, after };
   }
 
-  /** Put one file back exactly as it was before the first edit. */
+  /**
+   * Put one file back exactly as it was before the first edit, if it still holds what we wrote.
+   * If someone saved it since, their version stays and the backup is kept (recover() reports it).
+   */
   restore(file: string): void {
     const path = this.path(file);
     const backup = this.#backups.get(path);
     if (backup === undefined) return;
-    writeFileSync(path, backup.original);
-    this.#backups.delete(path);
+    this.#restoreOne(backup);
     this.#saveManifest();
   }
 
   /** Put every edited file back. Safe to call more than once (also runs on exit). */
   restoreAll(): void {
-    for (const backup of this.#backups.values()) writeFileSync(backup.path, backup.original);
-    this.#backups.clear();
+    for (const backup of [...this.#backups.values()]) this.#restoreOne(backup);
     this.#saveManifest();
+  }
+
+  /** Files left as the developer saved them during the run (their backups are kept). */
+  get untouched(): string[] {
+    return [...this.#kept].map((p) => relative(this.root, p).split(sep).join("/"));
+  }
+
+  readonly #kept = new Set<string>();
+
+  #restoreOne(backup: Backup): void {
+    const now = existsSync(backup.path) ? sha(readFileSync(backup.path)) : "";
+    if (now === backup.written) {
+      writeFileSync(backup.path, backup.original);
+      this.#backups.delete(backup.path);
+    } else {
+      // Not ours any more: never overwrite someone's save. Keep the backup for them.
+      this.#kept.add(backup.path);
+      this.#backups.delete(backup.path);
+      this.#keepForLater(backup);
+    }
+  }
+
+  /** Backups recover() could not restore, kept in the manifest until a person deals with them. */
+  readonly #leftover: { path: string; backup: string; written: string }[] = [];
+
+  #keepForLater(backup: Backup): void {
+    mkdirSync(this.#dir, { recursive: true });
+    const copy = join(this.#dir, sha(backup.path));
+    if (!existsSync(copy)) writeFileSync(copy, backup.original);
+    this.#leftover.push({ path: backup.path, backup: copy, written: backup.written });
   }
 
   /** Keep every edit as it is now (`--apply`): forget the backups. */
@@ -195,24 +243,27 @@ export class Workspace {
         writeFileSync(path, readFileSync(entry.backup));
         out.restored.push(rel);
       } else {
+        // Someone changed it since: leave their file, keep our copy of the original.
         out.changedSince.push(rel);
+        this.#leftover.push({ path, backup: entry.backup, written: entry.written });
       }
     }
-    rmSync(this.#dir, { recursive: true, force: true });
+    this.#saveManifest();
     return out;
   }
 
   #saveManifest(): void {
-    if (this.#backups.size === 0) {
+    if (this.#backups.size === 0 && this.#leftover.length === 0) {
       rmSync(this.#dir, { recursive: true, force: true });
       return;
     }
     mkdirSync(this.#dir, { recursive: true });
-    const entries = [...this.#backups.values()].map((b) => {
+    const live = [...this.#backups.values()].map((b) => {
       const copy = join(this.#dir, sha(b.path));
       if (!existsSync(copy)) writeFileSync(copy, b.original);
       return { path: b.path, backup: copy, written: b.written };
     });
+    const entries = [...live, ...this.#leftover.filter((l) => !this.#backups.has(l.path))];
     writeFileSync(join(this.#dir, "manifest.json"), JSON.stringify(entries, null, 2));
   }
 

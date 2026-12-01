@@ -36,6 +36,8 @@ export interface ElementRanges {
   /** End of the opening tag's attributes: where a new attribute goes (before ">" or "/>"). */
   attributesEnd: number;
   attributes: AttributeRange[];
+  /** JSX `{...props}`: attributes we cannot see, so a codemod cannot know what is set. */
+  hasSpread: boolean;
 }
 
 export const isHtmlFile = (file: string) => /\.html?$/i.test(file);
@@ -76,7 +78,9 @@ export function jsxElementAt(code: string, file: string, offset: number): Elemen
         const close = node.closingElement as AstNode | null;
         const closeName = close ? (close.name as AstNode) : null;
         const attributes: AttributeRange[] = [];
+        let hasSpread = false;
         for (const attr of (open.attributes as AstNode[]) ?? []) {
+          if (attr.type === "JSXSpreadAttribute") hasSpread = true;
           if (attr.type !== "JSXAttribute") continue;
           const attrName = attr.name as AstNode;
           const attrValue = attr.value as AstNode | null;
@@ -98,6 +102,7 @@ export function jsxElementAt(code: string, file: string, offset: number): Elemen
           // Before "/>" or ">": scan back over whitespace from the end of the opening tag.
           attributesEnd: trimBack(code, (open.end as number) - (selfClosing ? 2 : 1)),
           attributes,
+          hasSpread,
         };
       }
     }
@@ -150,6 +155,7 @@ export function htmlElementAt(html: string, offset: number): ElementRanges | nul
           : null,
         attributesEnd: trimBack(html, tagEnd - (selfClosing ? 2 : 1)),
         attributes: attributes.filter((a) => a.start >= 0),
+        hasSpread: false,
       };
     }
     if ("childNodes" in node) stack.push(...node.childNodes);

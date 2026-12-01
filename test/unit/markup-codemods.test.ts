@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CodemodResult } from "../../src/fix/codemods/markup.ts";
-import { addLang, divToButton } from "../../src/fix/codemods/markup.ts";
+import { addLang, divToButton, repairLang } from "../../src/fix/codemods/markup.ts";
 import { applyEdits } from "../../src/fix/edits.ts";
 
 /** Apply the n-th proposal and return the new text. */
@@ -81,5 +81,45 @@ describe("addLang", () => {
     const at = { file: "app/layout.jsx", line: 2, column: 10 };
     expect(result(layout, addLang(layout, at, "fr"))).toContain('<html lang="fr"><body>');
     expect(addLang(layout, at, 'en" onload="x')).toMatchObject({ reason: expect.any(String) });
+  });
+});
+
+describe("review fixes (p4-s10)", () => {
+  const at = { file: "components/Wishlist.tsx", line: 4, column: 5 };
+
+  it("refuses a div that already handles keys, or spreads props", () => {
+    const keyed = WISHLIST.replace(
+      "onClick={() => save()}",
+      "onClick={() => save()} onKeyDown={handle}",
+    );
+    expect(divToButton(keyed, at)).toMatchObject({
+      reason: expect.stringContaining("already handles keys"),
+    });
+    const spread = WISHLIST.replace('className="wishlist"', 'className="wishlist" {...rest}');
+    expect(divToButton(spread, at)).toMatchObject({
+      reason: expect.stringContaining("spreads props"),
+    });
+  });
+
+  it("never replaces a computed lang, and only repairs the spelling of a written one", () => {
+    const dynamic =
+      "export default function L({ locale, children }) {\n  return <html lang={locale}><body>{children}</body></html>;\n}\n";
+    expect(addLang(dynamic, { file: "app/layout.jsx", line: 2, column: 10 }, "en")).toMatchObject({
+      reason: expect.stringContaining("computed"),
+    });
+    const misspelt = '<html lang="fr_fr">\n</html>\n';
+    expect(result(misspelt, addLang(misspelt, { file: "a.html", line: 1, column: 1 }, "en"))).toBe(
+      '<html lang="fr-FR">\n</html>\n',
+    );
+    const nonsense = '<html lang="français">\n</html>\n';
+    expect(addLang(nonsense, { file: "a.html", line: 1, column: 1 }, "en")).toMatchObject({
+      reason: expect.stringContaining("a person must say which language"),
+    });
+  });
+
+  it("repairLang normalises case and separators", () => {
+    expect(repairLang("en_us")).toBe("en-US");
+    expect(repairLang("ZH-hant-tw")).toBe("zh-Hant-TW");
+    expect(repairLang("english")).toBeNull();
   });
 });

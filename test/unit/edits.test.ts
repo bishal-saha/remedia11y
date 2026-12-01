@@ -127,4 +127,28 @@ describe("Workspace", () => {
     expect(readFileSync(victim, "utf8")).toBe("keep me");
     ws.close();
   });
+
+  it("never overwrites a save made during the run, and keeps the backup (review p4-s10)", () => {
+    const { root, state } = project();
+    const ws = new Workspace({ root, stateDir: state });
+    ws.edit("page.html", [{ file: "page.html", start: 0, end: 0, text: "<!-- r11y -->" }]);
+    writeFileSync(join(root, "page.html"), "<html>the developer saved this</html>\n");
+    ws.restoreAll();
+    expect(readFileSync(join(root, "page.html"), "utf8")).toContain("the developer saved this");
+    expect(ws.untouched).toEqual(["page.html"]);
+    ws.close();
+    // The original is still kept for them: a later run reports it, again, without touching it.
+    const next = new Workspace({ root, stateDir: state });
+    expect(next.recover().changedSince).toEqual(["page.html"]);
+    next.close();
+  });
+
+  it("refuses edits computed from a text the file no longer has", () => {
+    const { root, state } = project();
+    const ws = new Workspace({ root, stateDir: state });
+    expect(() =>
+      ws.edit("page.html", [{ file: "page.html", start: 0, end: 0, text: "!" }], "something else"),
+    ).toThrow(/changed while remedia11y was working/);
+    ws.close();
+  });
 });

@@ -88,8 +88,11 @@ export async function runFix(config: ScanConfig, options: FixOptions): Promise<F
     for (const issue of issues) {
       log(`${issue.ruleId}: ${issue.occurrences[0]?.pageUrl ?? ""}`);
       outcomes.push(await fixOne(issue, site));
-      workspace.restoreAll();
+      await site.restore();
     }
+    // Two fixes may edit the same text (two issues with the same CSS rule): keep one copy of an
+    // identical edit, and reject a later fix whose edits overlap an earlier one's differently.
+    resolveConflicts(outcomes);
     const verified = outcomes.filter((o) => o.kind === "verified");
     const files = [...new Set(verified.flatMap((o) => o.proposal.edits.map((e) => e.file)))];
 
@@ -181,6 +184,12 @@ class Site {
     return capture as StateCapture;
   }
 
+  /** Put the project back, and give a dev server time to serve the original again. */
+  async restore(): Promise<void> {
+    this.workspace.restoreAll();
+    if (this.settleMs > 0) await sleep(this.settleMs);
+  }
+
   css(): CssContext {
     const staticDir = this.#staticDir;
     const root = this.workspace.root;
@@ -233,6 +242,18 @@ async function fixOne(issue: Issue, site: Site): Promise<FixOutcome> {
 
   let result: CodemodResult;
   try {
+    // The risk gate looks at every place the element appears (up to 5): a shared component may
+    // sit inside a menu or a grid on another page.
+    const places = new Map<string, Finding>();
+    for (const o of issue.occurrences) places.set(`${o.pageUrl}\n${o.state}`, o);
+    for (const o of [...places.values()].slice(1, 5)) {
+      const target = o.target.length === 1 ? (o.target[0] ?? "") : "";
+      if (target === "") continue;
+      const risk = await withState(site.browser, site.config, o.pageUrl, o.state, (page) =>
+        riskOf(page, target),
+      );
+      if (risk !== null) return { issue, kind: "needs-person", reason: `risk gate: ${risk}` };
+    }
     result = await withState(
       site.browser,
       site.config,
@@ -358,7 +379,18 @@ async function tryProposal(
       notes: [],
     };
   }
-  for (const [file, edits] of byFile(proposal.edits)) site.workspace.edit(file, edits);
+  try {
+    // An edit the workspace refuses (uncommitted changes, not UTF-8, changed meanwhile) rejects
+    // this proposal only; the run goes on with the next issue.
+    for (const [file, edits] of byFile(proposal.edits)) site.workspace.edit(file, edits);
+  } catch (error) {
+    await site.restore();
+    return {
+      ok: false,
+      reasons: [error instanceof Error ? error.message : String(error)],
+      notes: [],
+    };
+  }
   try {
     const notes: string[] = [];
     const target = {
@@ -397,7 +429,7 @@ async function tryProposal(
       notes: [],
     };
   } finally {
-    site.workspace.restoreAll();
+    await site.restore();
   }
 }
 
@@ -449,12 +481,65 @@ function writePatches(
     );
   }
   // All of them together, as one patch per file (edits in one file combined).
-  const all = fixes.flatMap((f) => f.proposal.edits);
-  writeFileSync(join(dir, "all.patch"), patchOf(all, workspace));
+  writeFileSync(join(dir, "all.patch"), patchOf(combinedEdits(fixes), workspace));
   return dir;
 }
 
-/** Apply every verified fix at once and check every state again with all of them in place. */
+/**
+ * Two fixes that edit the same text: identical edits are kept once; a later fix whose edits
+ * overlap an earlier one's differently is rejected (it was verified alone, not together).
+ */
+function resolveConflicts(outcomes: FixOutcome[]): void {
+  const taken = new Map<string, TextEdit[]>();
+  const same = (a: TextEdit, b: TextEdit) =>
+    a.start === b.start && a.end === b.end && a.text === b.text;
+  // Overlap, counting an insertion at the edge of another edit as touching it.
+  const overlaps = (a: TextEdit, b: TextEdit) =>
+    a.start < b.end + (b.start === b.end ? 1 : 0) && b.start < a.end + (a.start === a.end ? 1 : 0);
+  for (const [i, outcome] of outcomes.entries()) {
+    if (outcome.kind !== "verified") continue;
+    const clash = outcome.proposal.edits.find((edit) =>
+      (taken.get(edit.file) ?? []).some((t) => overlaps(edit, t) && !same(edit, t)),
+    );
+    if (clash !== undefined) {
+      outcomes[i] = {
+        kind: "rejected",
+        issue: outcome.issue,
+        proposal: outcome.proposal,
+        reasons: [
+          `its edit in ${clash.file} overlaps an earlier fix: apply that one, then run again`,
+        ],
+      };
+      continue;
+    }
+    for (const edit of outcome.proposal.edits) {
+      const list = taken.get(edit.file) ?? [];
+      if (!list.some((t) => same(t, edit))) list.push(edit);
+      taken.set(edit.file, list);
+    }
+  }
+}
+
+/** Every verified fix's edits, identical ones once. */
+function combinedEdits(fixes: readonly Extract<FixOutcome, { kind: "verified" }>[]): TextEdit[] {
+  const out: TextEdit[] = [];
+  for (const edit of fixes.flatMap((f) => f.proposal.edits)) {
+    const dup = out.some(
+      (o) =>
+        o.file === edit.file &&
+        o.start === edit.start &&
+        o.end === edit.end &&
+        o.text === edit.text,
+    );
+    if (!dup) out.push(edit);
+  }
+  return out;
+}
+
+/**
+ * Apply every verified fix at once and run the full verifier again on every affected state, with
+ * all of them in place: the union of their allowed regions and texts, nothing else.
+ */
 async function applyTogether(
   verified: FixOutcome[],
   site: Site,
@@ -468,25 +553,34 @@ async function applyTogether(
   log(`applying ${fixes.length} verified fixes together`);
   const states = new Map<string, StateKey>();
   for (const fix of fixes) for (const key of site.statesFor(fix.issue)) states.set(keyOf(key), key);
+  const regions = (page: string) => [
+    ...new Set(fixes.flatMap((f) => regionSelectors(f.issue, f.proposal, page))),
+  ];
+  const allow = {
+    pixels: fixes.some((f) => f.proposal.allow.pixels === "element") ? "element" : "none",
+    tree: fixes.some((f) => f.proposal.allow.tree === "element") ? "element" : "none",
+  } as const;
   const befores = new Map<string, StateCapture>();
-  for (const [k, key] of states) befores.set(k, await site.before(key, []));
-  for (const [file, edits] of byFile(fixes.flatMap((f) => f.proposal.edits))) {
-    workspace.edit(file, edits);
+  for (const [k, key] of states) befores.set(k, await site.before(key, regions(key.pageUrl)));
+  try {
+    for (const [file, edits] of byFile(combinedEdits(fixes))) workspace.edit(file, edits);
+  } catch (error) {
+    log(`could not apply them together: ${error instanceof Error ? error.message : String(error)}`);
+    return false;
   }
-  const fixed = new Set(fixes.map((f) => f.issue.looseFingerprint));
+  const target = {
+    loose: fixes.map((f) => f.issue.looseFingerprint),
+    ruleId: "the fixed issues",
+    text: fixes.map((f) => textOf(f.issue.occurrences[0]?.html ?? "")),
+  };
   for (const [k, key] of states) {
-    const before = befores.get(k) as StateCapture;
-    const after = await site.after(key, [], fixed);
-    const leftover = after.findings.filter((f) => fixed.has(looseFingerprint(f)));
-    const was = new Map<string, number>();
-    for (const f of before.findings)
-      was.set(looseFingerprint(f), (was.get(looseFingerprint(f)) ?? 0) + 1);
-    const now = new Map<string, number>();
-    for (const f of after.findings)
-      now.set(looseFingerprint(f), (now.get(looseFingerprint(f)) ?? 0) + 1);
-    const worse = [...now].some(([fp, n]) => !fixed.has(fp) && n > (was.get(fp) ?? 0));
-    if (leftover.length > 0 || worse) {
-      log(`together they fail on ${shortState(key)}: nothing applied`);
+    const after = await site.after(key, regions(key.pageUrl), new Set(target.loose));
+    const relayout = fixes.some((f) => f.proposal.relayout?.includes(key.state) ?? false);
+    const verdict = compareStates(befores.get(k) as StateCapture, after, target, allow, relayout);
+    if (!verdict.ok) {
+      log(
+        `together they fail on ${shortState(key)} (${verdict.reasons.join("; ")}): nothing applied`,
+      );
       return false;
     }
   }

@@ -131,6 +131,11 @@ that crashed is cleaned up by the next one.
 CSS fixes find the rule through the browser's DevTools protocol (static files directly; compiled
 CSS through its source map, then by its exact selector).
 
+Limits: other pages are re-checked in their default state only (not their menus, journeys or
+320 px state), and every fix re-captures every scanned page, so a large site makes `fix` slow
+(minutes for the 5-page demo; use `--rule` and `--max-pages`). A file you save in your editor
+during a run is never overwritten; its backup is kept and reported by the next run.
+
 Not fixed automatically, on purpose: anything needing **words** (alt text, button and link names,
 labels: phase 5 drafts them for review), composite widgets (menus, grids, tabs, drag and drop,
 rich text, live regions), and anything not mapped `exact`.

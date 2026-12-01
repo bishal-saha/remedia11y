@@ -26,12 +26,15 @@ export interface Verdict {
 }
 
 export interface VerifyTarget {
-  /** Loose fingerprint of the issue being fixed. */
-  loose: string;
+  /** Loose fingerprint(s) of the issue(s) being fixed. */
+  loose: string | readonly string[];
   ruleId: string;
-  /** The fixed element's visible text (for the tree check). */
-  text: string;
+  /** The fixed elements' visible text (for the tree check). */
+  text: string | readonly string[];
 }
+
+const list = (value: string | readonly string[]) =>
+  typeof value === "string" ? [value] : [...value];
 
 const MARGIN = 3;
 
@@ -104,22 +107,33 @@ export function compareStates(
   // 1 and 2: findings.
   const was = counts(before.findings);
   const now = counts(after.findings);
-  if (now.has(target.loose)) reasons.push(`the issue is still there (${target.ruleId})`);
+  const fixing = new Set(list(target.loose));
+  if ([...fixing].some((loose) => now.has(loose))) {
+    reasons.push(`the issue is still there (${target.ruleId})`);
+  }
   for (const [key, { n, label }] of now) {
-    if (key === target.loose) continue;
+    if (fixing.has(key)) continue;
     const old = was.get(key)?.n ?? 0;
     if (n > old) reasons.push(`new problem: ${label}${old > 0 ? ` (${old} → ${n})` : ""}`);
   }
 
-  // 3: accessibility tree.
+  // 3: accessibility tree. A changed line counts as "about the element" only when it names the
+  // element's whole text ("- button \"Save\"", "- text: Save"), not when the text merely occurs in
+  // it ("Add" in "Add to cart"). And the element must still be there afterwards.
   const { removed, added } = lineDiff(before.aria, after.aria);
   const changed = [...removed, ...added];
   if (changed.length > 0) {
-    const text = target.text.trim();
-    const aboutElement = (line: string) => text !== "" && line.includes(text);
+    const texts = list(target.text)
+      .map((t) => t.trim())
+      .filter(Boolean);
+    const aboutElement = (line: string) =>
+      texts.some((t) => line.includes(`"${t}"`) || line.trimEnd().endsWith(`: ${t}`));
+    const stillThere = !removed.some(aboutElement) || added.some(aboutElement);
     if (allow.tree === "none" || !changed.every(aboutElement)) {
       const sample = changed.find((line) => !aboutElement(line)) ?? changed[0] ?? "";
       reasons.push(`the accessibility tree changed elsewhere: ${sample.trim()}`);
+    } else if (!stillThere) {
+      reasons.push("the fixed element is gone from the accessibility tree");
     } else {
       notes.push(
         `tree: ${removed.map((l) => l.trim()).join(" | ")} → ${added.map((l) => l.trim()).join(" | ")}`,

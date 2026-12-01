@@ -6,7 +6,7 @@ import {
   splitSelectors,
 } from "../../src/fix/codemods/css.ts";
 import type { CodemodResult } from "../../src/fix/codemods/markup.ts";
-import { findInRule } from "../../src/fix/css.ts";
+import { findInRule, readDeclaration } from "../../src/fix/css.ts";
 import { applyEdits } from "../../src/fix/edits.ts";
 
 const CSS = `.promo { color: #aaa; font-size: 16px; }
@@ -99,5 +99,16 @@ describe("splitSelectors", () => {
       "a:focus",
       "b:is(.c, .d):focus",
     ]);
+  });
+});
+
+describe("focusVisibleSelector with nested CSS (review p4-s10)", () => {
+  it("refuses a rule with nested blocks instead of writing inside one", () => {
+    const nested = ".x:focus { outline: none; .icon { color: red } }\n";
+    const found = readDeclaration(nested, "s.css", nested.indexOf("outline"), "outline", 0);
+    if (!("found" in found)) throw new Error(found.reason);
+    expect(focusVisibleSelector(found.found, nested)).toMatchObject({
+      reason: expect.stringContaining("nested"),
+    });
   });
 });

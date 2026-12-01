@@ -3,6 +3,7 @@
  * rejection, words are left for phase 5, the project is unchanged after a dry run, and --apply on
  * a copy really removes the fixed issues.
  */
+import { execFileSync } from "node:child_process";
 import { cpSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -113,7 +114,7 @@ describe("remedia11y fix --apply on a copy", () => {
     } finally {
       await server.close();
     }
-  });
+  }, 600_000);
 });
 
 describe("the verifier stops a bad fix", () => {
@@ -147,4 +148,63 @@ describe("the verifier stops a bad fix", () => {
       await server.close();
     }
   });
+});
+
+describe("review fixes (p4-s10)", () => {
+  it("two issues fixed by the same CSS edit: both verified, the edit written once", async () => {
+    const { dir, server } = await demoCopy();
+    try {
+      const index = readFileSync(join(dir, "index.html"), "utf8");
+      writeFileSync(
+        join(dir, "index.html"),
+        index.replace("</main>", '  <span class="promo">Gift wrap on request.</span>\n  </main>'),
+      );
+      const config = loadConfig(join(dir, "remedia11y.config.json"), { url: server.url });
+      const run = await runFix(config, {
+        apply: false,
+        rules: ["color-contrast"],
+        stateDir: join(dir, "..", `${dir.split("/").pop()}-state`),
+        browser,
+      });
+      expect(summary(run.outcomes).verified).toHaveLength(3);
+      const all = readFileSync(join(run.patchDir as string, "all.patch"), "utf8");
+      expect(all.match(/\+\.promo \{ color: #767676;/g)).toHaveLength(1);
+    } finally {
+      await server.close();
+    }
+  }, 600_000);
+
+  it("a file with uncommitted changes rejects only the fixes that touch it", async () => {
+    const { dir, server } = await demoCopy();
+    try {
+      const git = (...args: string[]) =>
+        execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], {
+          cwd: dir,
+          stdio: "ignore",
+        });
+      git("init", "-q");
+      git("add", ".");
+      git("commit", "-qm", "demo");
+      writeFileSync(
+        join(dir, "style.css"),
+        `${readFileSync(join(dir, "style.css"), "utf8")}/* wip */\n`,
+      );
+      const config = loadConfig(join(dir, "remedia11y.config.json"), { url: server.url });
+      const run = await runFix(config, {
+        apply: false,
+        rules: ["color-contrast", "html-has-lang"],
+        stateDir: join(dir, "..", `${dir.split("/").pop()}-state`),
+        browser,
+      });
+      const out = summary(run.outcomes);
+      expect(out.verified).toEqual(["html-has-lang"]);
+      expect(out.rejected).toEqual(["color-contrast", "color-contrast"]);
+      const rejected = run.outcomes.find((o) => o.kind === "rejected");
+      expect(rejected?.kind === "rejected" && rejected.reasons.join(" ")).toMatch(
+        /uncommitted changes/,
+      );
+    } finally {
+      await server.close();
+    }
+  }, 600_000);
 });
