@@ -11,6 +11,8 @@
  *    - the element comes from a library (node_modules) but a project call site is known → call-site;
  *    - a project line without a JSX element on it → heuristic.
  * 3. HTML (html.ts), for static sites (`source.static`): the element's line in the served file.
+ * 4. Search (search.ts), when nothing else worked and a root is known: the one line that best
+ *    matches the element's id, text and classes → heuristic (report only).
  */
 import type { Page } from "playwright";
 import type { Finding, OwnerLocation, SourceMapping } from "../model.ts";
@@ -18,6 +20,7 @@ import { type FiberInfo, readFibers } from "./fiber.ts";
 import { StaticSite } from "./html.ts";
 import { ProjectFiles } from "./jsx-at.ts";
 import { mapByAttribute } from "./map.ts";
+import { SourceSearch } from "./search.ts";
 import { creationFrame, Symbolicator } from "./stack.ts";
 
 /** One per scan, so maps and files are loaded once. */
@@ -26,6 +29,8 @@ export interface MappingContext {
   stack?: { symbolicator: Symbolicator; files: ProjectFiles };
   /** The HTML method (needs the static site's folder). */
   html?: StaticSite;
+  /** The search fallback (needs a project root). */
+  search?: SourceSearch;
 }
 
 export function mappingContext(
@@ -39,6 +44,7 @@ export function mappingContext(
       symbolicator: new Symbolicator({ root, origin: siteUrl }),
       files: new ProjectFiles(root),
     };
+    context.search = new SourceSearch(root);
   }
   if (source.static !== undefined) context.html = new StaticSite(source.static, root);
   return context.stack === undefined && context.html === undefined ? undefined : context;
@@ -52,21 +58,42 @@ export async function mapSources(
   if (findings.length === 0) return [];
   let mapped = await mapByAttribute(page, findings);
   if (context?.html !== undefined) mapped = await mapByHtml(mapped, context.html);
-  if (context?.stack === undefined) return mapped;
-  const stack = context.stack;
+  if (context?.stack !== undefined) mapped = await mapByStack(page, mapped, context.stack);
+  if (context?.search !== undefined) mapped = await mapBySearch(mapped, context.search);
+  return mapped;
+}
+
+async function mapByStack(
+  page: Page,
+  findings: Finding[],
+  stack: StackContext,
+): Promise<Finding[]> {
   const fibers = await readFibers(
     page,
-    mapped.map((f) =>
+    findings.map((f) =>
       f.source === undefined || f.source.method === "attribute" || f.source.method === "ancestor"
         ? f.target
         : null,
     ),
   );
   const out: Finding[] = [];
-  for (const [i, finding] of mapped.entries()) {
+  for (const [i, finding] of findings.entries()) {
     const info = fibers[i];
     const source = info ? await fromStack(info, finding.source, stack) : finding.source;
     out.push(source === undefined ? finding : { ...finding, source });
+  }
+  return out;
+}
+
+async function mapBySearch(findings: Finding[], search: SourceSearch): Promise<Finding[]> {
+  const out: Finding[] = [];
+  for (const finding of findings) {
+    const host = finding.source === undefined ? await search.find(finding.html) : null;
+    out.push(
+      host === null
+        ? finding
+        : { ...finding, source: { confidence: "heuristic", method: "search", host, owners: [] } },
+    );
   }
   return out;
 }
