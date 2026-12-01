@@ -1,0 +1,12 @@
+import type { NextConfig } from "next";
+// In your app: import { withRemedia11y } from "remedia11y/next";
+import { withRemedia11y } from "../../src/mapper/next.ts";
+
+const config: NextConfig = {
+  // Next 16 writes an AGENTS.md on first run; not wanted in a test fixture.
+  agentRules: false,
+  // This fixture lives inside another repo with its own lockfile: say which folder is the app.
+  turbopack: { root: import.meta.dirname },
+};
+
+export default withRemedia11y(config);

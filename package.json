@@ -11,6 +11,12 @@
   "bin": {
     "remedia11y": "./dist/cli.js"
   },
+  "exports": {
+    ".": "./dist/index.js",
+    "./next": "./dist/mapper/next.js",
+    "./next-loader": "./dist/mapper/next-loader.js",
+    "./vite": "./dist/mapper/vite.js"
+  },
   "files": [
     "dist"
   ],
@@ -21,7 +27,8 @@
     "fmt": "biome check --write .",
     "test": "vitest run",
     "test:integration": "vitest run --config vitest.integration.config.ts",
-    "check": "npm run typecheck && npm run lint && npm run test"
+    "check": "npm run typecheck && npm run lint && npm run test",
+    "test:apps": "vitest run --config vitest.apps.config.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.9",

@@ -23,3 +23,6 @@ jobs:
       - run: npm run build
       - run: npx playwright install --with-deps chromium
       - run: npm run test:integration
+      # The fixture apps (Next 16, Vite 8) and the tests that run their dev servers.
+      - run: npm ci --prefix fixtures/next-shop && npm ci --prefix fixtures/vite-shop
+      - run: npm run test:apps
