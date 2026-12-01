@@ -6,9 +6,11 @@
  * text. The finding's structural path (axe's `ancestry`) is walked through that tree.
  *
  * A script may have changed the page since it loaded, so the path can land on a different element.
- * The match is accepted only when the element's stable attributes (id, class, src, href, name,
- * type, for) are the same as in the finding's markup; otherwise there is no mapping at all rather
- * than a wrong one.
+ * - The element's stable attributes (id, class, src, href, name, type, for) must be the same as in
+ *   the finding's markup, or there is no mapping at all.
+ * - It is `exact` only when something ties it to that element: at least one stable attribute, or
+ *   the same text, or being <html>/<head>/<body>. A bare `<li>` with different text could be any
+ *   list item: `heuristic`.
  */
 import { readFile, realpath } from "node:fs/promises";
 import { relative, resolve, sep } from "node:path";
@@ -67,7 +69,7 @@ export function locateInHtml(
   html: string,
   ancestry: string,
   snippet: string,
-): { line: number; column: number } | null {
+): { line: number; column: number; confidence: "exact" | "heuristic" } | null {
   const document = parse(html, { sourceCodeLocationInfo: true });
   const parts = ancestry.split(" > ");
   let current: Node = document;
@@ -87,10 +89,32 @@ export function locateInHtml(
   for (const name of STABLE) {
     if (source.get(name) !== seen.attrs.get(name)) return null;
   }
+  const anchored =
+    // <html>, <head> and <body> exist once per document: the path alone names them.
+    ["html", "head", "body"].includes(current.tagName) ||
+    STABLE.some((name) => source.has(name)) ||
+    sameText(current, snippet);
   return {
     line: current.sourceCodeLocation.startLine,
     column: current.sourceCodeLocation.startCol,
+    confidence: anchored ? "exact" : "heuristic",
   };
+}
+
+const squash = (text: string) => text.replace(/\s+/g, " ").trim();
+
+function textOf(node: Node): string {
+  if (node.nodeName === "#text" && "value" in node) return String(node.value);
+  if (!("childNodes" in node)) return "";
+  return node.childNodes.map(textOf).join("");
+}
+
+/** The snippet's text (axe may cut it short with "...") is the element's text in the file. */
+function sameText(element: Element, snippet: string): boolean {
+  const seen = squash(snippet.replace(/<[^>]*>/g, " "))
+    .replace(/(\.\.\.|…)$/, "")
+    .trim();
+  return seen !== "" && squash(textOf(element)).startsWith(seen);
 }
 
 /** The static site's files, read only from inside its folder, parsed once each per scan. */
@@ -105,15 +129,28 @@ export class StaticSite {
     this.#root = resolve(root ?? dir);
   }
 
-  async locate(pageUrl: string, ancestry: string, snippet: string): Promise<SourceLocation | null> {
-    let path = decodeURIComponent(new URL(pageUrl).pathname);
+  async locate(
+    pageUrl: string,
+    ancestry: string,
+    snippet: string,
+  ): Promise<{ at: SourceLocation; confidence: "exact" | "heuristic" } | null> {
+    let path: string;
+    try {
+      path = decodeURIComponent(new URL(pageUrl).pathname);
+    } catch {
+      return null; // a malformed %-escape: no file to name
+    }
     if (path.endsWith("/")) path += "index.html";
     const file = resolve(this.#dir, `.${path}`);
     const html = await this.#read(file);
     if (html === null) return null;
-    const at = locateInHtml(html, ancestry, snippet);
-    if (at === null) return null;
-    return { file: relative(this.#root, file).split(sep).join("/"), ...at };
+    const found = locateInHtml(html, ancestry, snippet);
+    if (found === null) return null;
+    const { confidence, line, column } = found;
+    return {
+      at: { file: relative(this.#root, file).split(sep).join("/"), line, column },
+      confidence,
+    };
   }
 
   #read(file: string): Promise<string | null> {

@@ -2,18 +2,27 @@
   "comment": "Hand-labelled from the source (not from scan output). See fixtures/next-shop/expected-locations.json for the fields.",
   "findings": [
     {
-      "rule": "image-alt", "page": "/", "count": 1,
-      "host": "src/App.tsx:8", "fixAt": "src/App.tsx:21",
+      "rule": "image-alt",
+      "page": "/",
+      "count": 1,
+      "host": "src/App.tsx:8:7",
+      "fixAt": "src/App.tsx:21:7",
       "why": "ProductCard forwards the alt prop; the first card's caller passes none"
     },
     {
-      "rule": "button-name", "page": "/", "count": 2,
-      "host": "src/Button.tsx:5", "fixAt": "src/App.tsx:10",
+      "rule": "button-name",
+      "page": "/",
+      "count": 2,
+      "host": "src/Button.tsx:5:5",
+      "fixAt": "src/App.tsx:10:7",
       "why": "Button takes its name from the label prop; ProductCard uses it without one"
     },
     {
-      "rule": "r11y-keyboard", "page": "/", "count": 1,
-      "host": "src/App.tsx:24", "fixAt": "src/App.tsx:24",
+      "rule": "r11y-keyboard",
+      "page": "/",
+      "count": 1,
+      "host": "src/App.tsx:24:7",
+      "fixAt": "src/App.tsx:24:7",
       "why": "a clickable div with no tabindex, written in place"
     }
   ]

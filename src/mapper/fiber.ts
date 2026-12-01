@@ -19,6 +19,8 @@ export interface OwnerStack {
 }
 
 export interface FiberInfo {
+  /** The DOM element's tag ("img"), to check a source line really writes that element. */
+  tag: string;
   /** Creation stack of the element itself. */
   stack: string;
   /** Rendering components, innermost first. */
@@ -77,7 +79,7 @@ export async function readFibers(
           owners.push({ name: nameOf(owner), stack: stackOf(owner) });
           owner = owner._debugOwner ?? owner.owner;
         }
-        return { stack, owners };
+        return { tag: el.localName, stack, owners };
       } catch {
         return null;
       }

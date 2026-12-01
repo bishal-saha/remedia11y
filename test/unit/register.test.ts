@@ -275,6 +275,23 @@ describe("source locations and moving lines (schema 2)", () => {
     expect(Object.keys(ids)).toHaveLength(2);
   });
 
+  it("does not let a look-alike in another file take over a fixed issue (review p3-s10)", () => {
+    const register = new Register(":memory:");
+    const inFile = (file: string, line: number) =>
+      finding("gallery", {
+        source: {
+          confidence: "exact",
+          method: "attribute",
+          host: { file, line, column: 7 },
+          owners: [],
+        },
+      });
+    record(register, scan(["gallery"], [inFile("app/Hero.tsx", 10)]));
+    // Hero.tsx was fixed; an identical-looking problem appeared in Promo.tsx.
+    const summary = record(register, scan(["gallery"], [inFile("app/Promo.tsx", 50)]));
+    expect(summary).toMatchObject({ newIssues: 1, stillOpen: 0, gone: 1 });
+  });
+
   it("upgrades a phase-1 register and finds its issues again by their loose fingerprint", async () => {
     const { DatabaseSync } = await import("node:sqlite");
     const path = join(mkdtempSync(join(tmpdir(), "r11y-")), "v1.db");

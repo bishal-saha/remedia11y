@@ -2,33 +2,67 @@
   "comment": "Hand-labelled from the source (not from scan output). host = the JSX element that renders the failing element (null: rendered inside a library). fixAt = the line a developer would edit. Every finding of the scan must match one row; count = how many.",
   "findings": [
     {
-      "rule": "image-alt", "page": "/", "count": 1,
-      "host": "components/ProductCard.tsx:9", "fixAt": "app/page.tsx:9",
+      "rule": "image-alt",
+      "page": "/",
+      "count": 1,
+      "host": "components/ProductCard.tsx:9:7",
+      "fixAt": "app/page.tsx:9:7",
       "why": "ProductCard forwards the alt prop; the first card's caller passes none"
     },
     {
-      "rule": "button-name", "page": "/", "count": 2,
-      "host": "components/Button.tsx:6", "fixAt": "components/ProductCard.tsx:11",
+      "rule": "image-alt",
+      "page": "/",
+      "count": 1,
+      "host": "app/page.tsx:23:7",
+      "fixAt": "app/page.tsx:23:7",
+      "why": "one of two images without alt written on the same line"
+    },
+    {
+      "rule": "image-alt",
+      "page": "/",
+      "count": 1,
+      "host": "app/page.tsx:23:54",
+      "fixAt": "app/page.tsx:23:54",
+      "why": "one of two images without alt written on the same line"
+    },
+    {
+      "rule": "button-name",
+      "page": "/",
+      "count": 2,
+      "host": "components/Button.tsx:6:5",
+      "fixAt": "components/ProductCard.tsx:11:7",
       "why": "Button takes its name from the label prop; ProductCard uses it without one"
     },
     {
-      "rule": "r11y-keyboard", "page": "/", "count": 1,
-      "host": "components/Wishlist.tsx:9", "fixAt": "components/Wishlist.tsx:9",
+      "rule": "r11y-keyboard",
+      "page": "/",
+      "count": 1,
+      "host": "components/Wishlist.tsx:9:5",
+      "fixAt": "components/Wishlist.tsx:9:5",
       "why": "a clickable div with no tabindex, written in place"
     },
     {
-      "rule": "link-name", "page": "/", "count": 1,
-      "host": null, "fixAt": "app/layout.tsx:17",
+      "rule": "link-name",
+      "page": "/",
+      "count": 1,
+      "host": null,
+      "fixAt": "app/layout.tsx:17:13",
       "why": "next/link renders the <a>; the icon-only <Link> is in the layout"
     },
     {
-      "rule": "link-name", "page": "/cart", "count": 1,
-      "host": null, "fixAt": "app/layout.tsx:17",
+      "rule": "link-name",
+      "page": "/cart",
+      "count": 1,
+      "host": null,
+      "fixAt": "app/layout.tsx:17:13",
       "why": "the same layout on the second route"
     },
     {
-      "rule": "label", "page": "/cart", "count": 1,
-      "host": "app/cart/page.tsx:6", "fixAt": "app/cart/page.tsx:6",
+      "rule": "label",
+      "page": "/cart",
+      "count": 1,
+      "host": "app/cart/page.tsx:6:7",
+      "fixAt": "app/cart/page.tsx:6:7",
       "why": "an input with no label, written in place"
     }
   ]

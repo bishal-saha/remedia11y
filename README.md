@@ -71,21 +71,26 @@ How, in order:
 4. **Search** (with `--source`), when nothing else worked: the one line that best matches the
    element's id, text and classes. Always a guess.
 
-Safety: source maps are fetched only from the scanned site; files are read only inside the
-`--source` folder; nothing in your project is ever written.
+Safety: source maps are fetched only from the scanned site (with a time and size limit); files
+are read only inside the `--source` folder; nothing in your project is ever written. With
+`--source`, the loader's attribute is also checked against your code (the file must have that
+element at that line and column) before it counts as `exact`. Next's and Vite's own dev overlays
+are never scanned.
 
 Measured on the fixture apps (`npm run test:apps`, hand-labelled answers in
 `fixtures/*/expected-locations.json` and `demo/kestrel-shop/expected-locations.json`):
 
-| Setup | Findings | Element line correct | Wrong `exact` | Edit location offered |
+| Setup | Findings | Element location correct (line and column) | Wrong `exact` | Edit location offered |
 |---|---|---|---|---|
-| Next 16, loader + `--source` | 7 | 5/5 | 0 | 7/7 |
-| Next 16, `--source` only (no loader) | 7 | 5/5 | 0 | 7/7 |
-| Next 16, loader only | 7 | 5/5 | 0 | 2/7 (no call sites) |
+| Next 16, loader + `--source` | 9 | 7/7 | 0 | 9/9 |
+| Next 16, `--source` only (no loader) | 9 | 5/7 | 0 | 7/9 |
+| Next 16, loader only | 9 | 7/7 | 0 | 4/9 (no call sites) |
 | Vite 8, plugin + `--source` | 4 | 4/4 | 0 | 4/4 |
 | Vite 8, `--source` only | 4 | 4/4 | 0 | 4/4 |
 | Kestrel demo, static HTML | 29 | 29/29 | 0 | 28/29 |
 
+Without the loader, two images written on one line get the line but not which `<img>`: they are
+reported as guesses, never as `exact`. That is why the loader is worth its one line of config.
 The one miss is real: a cookie banner covers a focused link, and the fix belongs to the banner, not
 the link. These are small fixtures written for the job; numbers on real apps come in phase 8.
 

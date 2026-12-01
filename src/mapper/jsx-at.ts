@@ -95,6 +95,14 @@ export class ProjectFiles {
     return match === undefined ? null : { column: match.column, name: match.name };
   }
 
+  /** Every JSX element starting on `line` of `file`, in order (empty when none or unreadable). */
+  async elementsAt(file: string, line: number): Promise<JsxElementAt[]> {
+    const elements = await this.#elements(file);
+    return (elements ?? [])
+      .filter((e) => e.line === line)
+      .map((e) => ({ column: e.column, name: e.name }));
+  }
+
   #elements(file: string) {
     let found = this.#cache.get(file);
     if (found === undefined) {

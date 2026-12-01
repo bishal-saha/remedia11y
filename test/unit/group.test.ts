@@ -211,3 +211,32 @@ describe("fingerprint with source locations (phase 3)", () => {
     expect(fingerprint(guess)).toBe(fingerprint(finding({})));
   });
 });
+
+describe("grouping with partly mapped occurrences (review p3-s10)", () => {
+  const mappedAt = (line: number, page: string) =>
+    finding({
+      pageUrl: `http://shop.test/${page}`,
+      source: {
+        confidence: "exact",
+        method: "stack",
+        host: { file: "components/Card.tsx", line, column: 7 },
+        owners: [],
+      },
+    });
+
+  it("keeps an occurrence whose map failed in the issue of the one known line", () => {
+    const issues = groupFindings([mappedAt(9, "a"), finding({ pageUrl: "http://shop.test/b" })]);
+    expect(issues).toHaveLength(1);
+    expect(issues[0]?.pages).toBe(2);
+    expect(issues[0]?.fingerprint).toBe(fingerprint(mappedAt(9, "a")));
+  });
+
+  it("splits by line when there are several, leaving the unknown one apart", () => {
+    const issues = groupFindings([
+      mappedAt(9, "a"),
+      mappedAt(20, "a"),
+      finding({ pageUrl: "http://shop.test/b" }),
+    ]);
+    expect(issues).toHaveLength(3);
+  });
+});

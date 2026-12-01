@@ -41,9 +41,9 @@ export function cluesFrom(html: string): Clue[] {
 }
 
 /** A clue counts once per line, as a whole word (so "card" does not match "cardigan"). */
-function contains(line: string, clue: string): boolean {
+function matcher(clue: string): RegExp {
   const escaped = clue.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`(^|[^\\w-])${escaped}($|[^\\w-])`).test(line);
+  return new RegExp(`(^|[^\\w-])${escaped}($|[^\\w-])`);
 }
 
 /**
@@ -54,9 +54,11 @@ export function bestLine(lines: readonly SourceLine[], clues: readonly Clue[]): 
   let best: SourceLine | null = null;
   let bestScore = 0;
   let tied = false;
+  // Compile each clue once: this loop runs over every line of the project.
+  const compiled = clues.map((clue) => ({ test: matcher(clue.text), weight: clue.weight }));
   for (const line of lines) {
     let score = 0;
-    for (const clue of clues) if (contains(line.text, clue.text)) score += clue.weight;
+    for (const clue of compiled) if (clue.test.test(line.text)) score += clue.weight;
     if (score > bestScore) {
       best = line;
       bestScore = score;
@@ -72,6 +74,8 @@ const SKIP = new Set(["node_modules", ".git", ".next", "dist", "build", "coverag
 const SOURCE = /\.(tsx|jsx|ts|js|html|htm|vue|svelte|astro)$/i;
 const MAX_FILES = 5_000;
 const MAX_BYTES = 1024 * 1024;
+/** All files together: a huge repository is searched only in part, never exhausts memory. */
+const MAX_TOTAL_BYTES = 50 * 1024 * 1024;
 
 /** The project's source lines, loaded once per scan, only from inside the root. */
 export class SourceSearch {
@@ -85,7 +89,11 @@ export class SourceSearch {
   async find(html: string): Promise<SourceLocation | null> {
     const clues = cluesFrom(html);
     if (clues.length === 0) return null;
-    this.#lines ??= this.#load();
+    // A failed load is not cached: the next finding tries again.
+    this.#lines ??= this.#load().catch(() => {
+      this.#lines = undefined;
+      return [];
+    });
     const hit = bestLine(await this.#lines, clues);
     return hit === null ? null : { file: hit.file, line: hit.line, column: 0 };
   }
@@ -94,20 +102,27 @@ export class SourceSearch {
     const root = await realpath(this.#root).catch(() => this.#root);
     const lines: SourceLine[] = [];
     let files = 0;
+    let bytes = 0;
     const walk = async (dir: string): Promise<void> => {
       const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
       for (const entry of entries) {
-        if (files >= MAX_FILES) return;
+        if (files >= MAX_FILES || bytes >= MAX_TOTAL_BYTES) return;
         // Symbolic links are not followed: they could lead outside the project.
         if (entry.isSymbolicLink() || SKIP.has(entry.name)) continue;
         const path = join(dir, entry.name);
         if (entry.isDirectory()) await walk(path);
         else if (entry.isFile() && SOURCE.test(entry.name)) {
-          const size = (await stat(path)).size;
+          // One unreadable or vanished file is skipped, not fatal.
+          const size = await stat(path).then(
+            (s) => s.size,
+            () => Number.POSITIVE_INFINITY,
+          );
           if (size > MAX_BYTES) continue;
+          const text = await readFile(path, "utf8").catch(() => null);
+          if (text === null) continue;
           files++;
+          bytes += size;
           const file = relative(root, path).split(sep).join("/");
-          const text = await readFile(path, "utf8");
           for (const [i, line] of text.split("\n").entries()) {
             lines.push({ file, line: i + 1, text: line });
           }

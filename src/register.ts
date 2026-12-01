@@ -132,14 +132,20 @@ export class Register {
       return;
     }
     // 1 → 2 (phase 3): source locations. Phase 1 fingerprints are exactly the new loose ones.
-    this.#db.exec(`BEGIN;
-      ALTER TABLE issues ADD COLUMN loose_fingerprint TEXT NOT NULL DEFAULT '';
-      UPDATE issues SET loose_fingerprint = fingerprint;
-      ALTER TABLE issues ADD COLUMN source TEXT;
-      ALTER TABLE occurrences ADD COLUMN source TEXT;
-      CREATE INDEX issues_by_loose ON issues (site, loose_fingerprint);
-      PRAGMA user_version = ${SCHEMA_VERSION};
-      COMMIT;`);
+    this.#db.exec("BEGIN");
+    try {
+      this.#db.exec(`
+        ALTER TABLE issues ADD COLUMN loose_fingerprint TEXT NOT NULL DEFAULT '';
+        UPDATE issues SET loose_fingerprint = fingerprint;
+        ALTER TABLE issues ADD COLUMN source TEXT;
+        ALTER TABLE occurrences ADD COLUMN source TEXT;
+        CREATE INDEX issues_by_loose ON issues (site, loose_fingerprint);
+        PRAGMA user_version = ${SCHEMA_VERSION};`);
+      this.#db.exec("COMMIT");
+    } catch (error) {
+      this.#db.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   /** Store one scan and its grouped issues, and move every issue through the lifecycle. */
@@ -377,7 +383,9 @@ export class Register {
 
 /**
  * Of the issues with the same loose fingerprint, the one this issue most likely is: same fix file,
- * nearest line. One without a known location (recorded before phase 3) matches anything.
+ * nearest line. One without a known location (recorded before phase 3, or never mapped) matches
+ * anything. When both have locations in different files they are different issues: matching
+ * them would hide a fix and a new bug at once.
  */
 function nearest<T extends { source: string | null }>(
   issue: Issue,
@@ -391,7 +399,7 @@ function nearest<T extends { source: string | null }>(
       candidate.source === null ? null : fixLocation(JSON.parse(candidate.source) as SourceMapping);
     let distance: number;
     if (here === null || there === null) distance = 1e6;
-    else if (here.file !== there.file) distance = 2e6;
+    else if (here.file !== there.file) continue;
     else distance = Math.abs(here.line - there.line);
     if (distance < bestDistance) {
       best = candidate;

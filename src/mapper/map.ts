@@ -18,7 +18,8 @@ export function parseSourceAttribute(value: string | null): SourceLocation | nul
   const match = /^([^\0:]+):(\d{1,7}):(\d{1,7})$/.exec(value);
   if (match === null) return null;
   const [, file, line, column] = match as unknown as [string, string, string, string];
-  if (file.startsWith("/") || file.split("/").includes("..")) return null;
+  // Relative, "/"-separated, no way up: a backslash could be a Windows "..\\".
+  if (file.startsWith("/") || file.includes("\\") || file.split("/").includes("..")) return null;
   return { file, line: Number(line), column: Number(column) };
 }
 

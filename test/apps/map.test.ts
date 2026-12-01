@@ -23,7 +23,11 @@ describe("crawling the Next fixture", () => {
           (f) => `${f.source?.confidence} ${f.source?.host ? formatLocation(f.source.host) : "-"}`,
         )
         .sort();
-    expect(where("image-alt")).toEqual(["exact components/ProductCard.tsx:9:7"]);
+    expect(where("image-alt")).toEqual([
+      "exact app/page.tsx:23:54",
+      "exact app/page.tsx:23:7",
+      "exact components/ProductCard.tsx:9:7",
+    ]);
     expect(where("button-name")).toEqual([
       "exact components/Button.tsx:6:5",
       "exact components/Button.tsx:6:5",

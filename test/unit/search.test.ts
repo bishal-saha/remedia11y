@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -67,5 +67,17 @@ describe("SourceSearch", () => {
     });
     expect(await search.find('<div id="promo">Library</div>')).toBeNull();
     expect(await search.find('<div id="secret-panel">x</div>')).toBeNull();
+  });
+});
+
+describe("SourceSearch robustness (review p3-s10)", () => {
+  it("skips an unreadable file instead of failing every later search", async () => {
+    const root = mkdtempSync(join(tmpdir(), "r11y-search-"));
+    writeFileSync(join(root, "Locked.tsx"), '<div id="locked" />\n');
+    chmodSync(join(root, "Locked.tsx"), 0o000);
+    writeFileSync(join(root, "Open.tsx"), 'export const O = () => <div id="open-panel">x</div>;\n');
+    const search = new SourceSearch(root);
+    expect(await search.find('<div id="open-panel">x</div>')).toMatchObject({ file: "Open.tsx" });
+    chmodSync(join(root, "Locked.tsx"), 0o644);
   });
 });

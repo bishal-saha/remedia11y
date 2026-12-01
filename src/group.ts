@@ -112,26 +112,52 @@ export function looseFingerprint(finding: Finding): string {
  * left out: they are the least stable part and add nothing a line does not.
  */
 export function fingerprint(finding: Finding): string {
-  const loose = looseFingerprint(finding);
-  const at = fixLocation(finding.source);
+  return withLocation(looseFingerprint(finding), fixLocation(finding.source));
+}
+
+function withLocation(loose: string, at: SourceLocation | null): string {
   if (at === null) return loose;
   return createHash("sha256").update(`${loose}\n${at.file}:${at.line}`).digest("hex").slice(0, 16);
 }
 
+/**
+ * Group by the loose fingerprint first, then split a group only when its occurrences name two or
+ * more different fix lines. Occurrences that could not be mapped (a map that failed to load on
+ * one page) join the group's one known line instead of becoming a separate issue; only when the
+ * group has several lines do they stay apart, since it is then unknown which they belong to.
+ */
 export function groupFindings(findings: readonly Finding[]): Issue[] {
-  const byPrint = new Map<string, Finding[]>();
+  const byLoose = new Map<string, Finding[]>();
   for (const finding of findings) {
-    const key = fingerprint(finding);
-    const list = byPrint.get(key);
+    const key = looseFingerprint(finding);
+    const list = byLoose.get(key);
     if (list) list.push(finding);
-    else byPrint.set(key, [finding]);
+    else byLoose.set(key, [finding]);
+  }
+  const byPrint = new Map<string, { loose: string; occurrences: Finding[] }>();
+  const add = (print: string, loose: string, finding: Finding) => {
+    const group = byPrint.get(print);
+    if (group) group.occurrences.push(finding);
+    else byPrint.set(print, { loose, occurrences: [finding] });
+  };
+  for (const [loose, group] of byLoose) {
+    const lines = new Map<string, SourceLocation>();
+    for (const f of group) {
+      const at = fixLocation(f.source);
+      if (at !== null) lines.set(`${at.file}:${at.line}`, at);
+    }
+    const only = lines.size === 1 ? ([...lines.values()][0] ?? null) : null;
+    for (const f of group) {
+      add(withLocation(loose, lines.size > 1 ? fixLocation(f.source) : only), loose, f);
+    }
   }
   const issues: Issue[] = [];
-  for (const [print, occurrences] of byPrint) {
-    const first = occurrences[0] as Finding;
+  for (const [print, { loose, occurrences }] of byPrint) {
+    const first =
+      occurrences.find((o) => fixLocation(o.source) !== null) ?? (occurrences[0] as Finding);
     issues.push({
       fingerprint: print,
-      looseFingerprint: looseFingerprint(first),
+      looseFingerprint: loose,
       ...(first.source === undefined ? {} : { source: first.source }),
       ruleId: first.ruleId,
       impact: maxImpact(occurrences.map((o) => o.impact)),

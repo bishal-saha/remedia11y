@@ -58,13 +58,16 @@ describe("mapping rate on the fixture apps", () => {
     expect(score.editFound).toBe(score.findings);
   });
 
-  it("Next 16, root only (no loader): React's stacks alone do as well", async () => {
+  it("Next 16, root only (no loader): stacks alone, and honest about what a line cannot tell", async () => {
     const score = await scanApp("next-shop", { loader: false, root: true });
     rows.push({ mode: "next-shop: stacks only", score });
     expect(score).toMatchObject({ unexpected: [], missing: [], wrongExact: 0 });
     expect(score.byMethod.attribute).toBeUndefined();
-    expect(score.hostCorrect).toBe(score.hostChecked);
-    expect(score.editFound).toBe(score.findings);
+    // The two badge images share one line: a stack gives the line, not which <img>, so both are
+    // heuristic (never exact). Everything else is right.
+    expect(score.byConfidence.heuristic).toBe(2);
+    expect(score.hostCorrect).toBe(score.hostChecked - 2);
+    expect(score.editFound).toBe(score.findings - 2);
   });
 
   it("Next 16, loader only (no root): hosts right, but no call sites", async () => {
@@ -73,7 +76,7 @@ describe("mapping rate on the fixture apps", () => {
     expect(score).toMatchObject({ unexpected: [], missing: [], wrongExact: 0 });
     expect(score.hostCorrect).toBe(score.hostChecked);
     // Without call sites only the findings whose fix is the element itself are covered.
-    expect(score.editFound).toBe(2);
+    expect(score.editFound).toBe(4);
   });
 
   it("Vite 8, plugin + root", async () => {

@@ -11,11 +11,16 @@
  * the scanned site's origin and read from disk only inside the project root, and only files that
  * resolve inside the project (not node_modules) count as project files.
  */
-import { readFile, realpath } from "node:fs/promises";
+import { readFile, realpath, stat } from "node:fs/promises";
 import { SourceMap } from "node:module";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { SourceLocation } from "../model.ts";
+
+export type Resolved =
+  | { kind: "project"; at: SourceLocation }
+  | { kind: "external" }
+  | { kind: "unknown" };
 
 export interface Frame {
   fn: string;
@@ -53,6 +58,10 @@ export function creationFrame(stack: string): Frame | null {
 }
 
 const MAX_BYTES = 20 * 1024 * 1024;
+/** A dev server that never answers must not stall the scan. */
+const FETCH_TIMEOUT_MS = 10_000;
+/** Maps kept per scan (oldest dropped first). */
+const MAX_MAPS = 200;
 
 export interface SymbolicatorOptions {
   /** Project directory: files outside it are not project files and are never read. */
@@ -73,14 +82,28 @@ export class Symbolicator {
     this.#origin = new URL(options.origin).origin;
   }
 
-  /** The project file and line a frame came from, or null (not a project file, or no map). */
-  async locate(frame: Frame): Promise<SourceLocation | null> {
+  /**
+   * Where a frame came from:
+   * - project: a project file and line;
+   * - external: the map says it is a file outside the project (a library in node_modules);
+   * - unknown: no map, or the map has nothing for this position. Not the same as "external": an
+   *   unknown frame may well be the project's own code, so it must never be treated as a library.
+   */
+  async resolve(frame: Frame): Promise<Resolved> {
     const map = await this.#mapFor(frame.url);
-    if (map === null) return null;
+    if (map === null) return { kind: "unknown" };
     const origin = map.findOrigin(frame.line, frame.column);
-    if (!("fileName" in origin) || typeof origin.fileName !== "string") return null;
+    if (!("fileName" in origin) || typeof origin.fileName !== "string") return { kind: "unknown" };
     const file = this.projectFile(origin.fileName, frame.url);
-    return file === null ? null : { file, line: origin.lineNumber, column: 0 };
+    return file === null
+      ? { kind: "external" }
+      : { kind: "project", at: { file, line: origin.lineNumber, column: 0 } };
+  }
+
+  /** The project file and line a frame came from, or null. */
+  async locate(frame: Frame): Promise<SourceLocation | null> {
+    const resolved = await this.resolve(frame);
+    return resolved.kind === "project" ? resolved.at : null;
   }
 
   /**
@@ -104,7 +127,12 @@ export class Symbolicator {
         (url.protocol === "http:" || url.protocol === "https:") &&
         url.origin === this.#origin
       ) {
-        const pathname = decodeURIComponent(url.pathname);
+        let pathname: string;
+        try {
+          pathname = decodeURIComponent(url.pathname);
+        } catch {
+          return null;
+        }
         path = pathname.startsWith("/@fs/")
           ? pathname.slice(4)
           : resolve(this.#root, `.${pathname}`);
@@ -122,6 +150,10 @@ export class Symbolicator {
     let map = this.#maps.get(url);
     if (map === undefined) {
       map = this.#load(url).catch(() => null);
+      if (this.#maps.size >= MAX_MAPS) {
+        const oldest = this.#maps.keys().next().value;
+        if (oldest !== undefined) this.#maps.delete(oldest);
+      }
       this.#maps.set(url, map);
     }
     return map;
@@ -153,18 +185,32 @@ export class Symbolicator {
     const url = new URL(href);
     if (url.protocol === "http:" || url.protocol === "https:") {
       if (url.origin !== this.#origin) return null;
-      const response = await fetch(url, { redirect: "error" });
-      if (!response.ok) return null;
-      const text = await response.text();
-      return text.length > MAX_BYTES ? null : text;
+      const response = await fetch(url, {
+        redirect: "error",
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      });
+      if (!response.ok || response.body === null) return null;
+      if (Number(response.headers.get("content-length") ?? 0) > MAX_BYTES) return null;
+      // Read at most MAX_BYTES, whatever the server says about the length.
+      const chunks: Uint8Array[] = [];
+      let size = 0;
+      for await (const chunk of response.body) {
+        size += chunk.byteLength;
+        if (size > MAX_BYTES) {
+          await response.body.cancel().catch(() => {});
+          return null;
+        }
+        chunks.push(chunk);
+      }
+      return Buffer.concat(chunks).toString("utf8");
     }
     if (url.protocol !== "file:") return null;
     const path = await realpath(fileURLToPath(url)).catch(() => null);
     this.#realRoot ??= realpath(this.#root).catch(() => this.#root);
     const root = await this.#realRoot;
     if (path === null || !(path === root || path.startsWith(root + sep))) return null;
-    const text = await readFile(path, "utf8");
-    return text.length > MAX_BYTES ? null : text;
+    if ((await stat(path)).size > MAX_BYTES) return null;
+    return readFile(path, "utf8");
   }
 }
 

@@ -37,8 +37,7 @@ describe("locateInHtml", () => {
         "html > body > main:nth-child(2) > img:nth-child(2)",
         '<img src="boot.svg" class="product-photo">',
       ),
-    ).toEqual({ line: 8, column: 5 });
-    expect(locateInHtml(PAGE, "html", "<html>")).toEqual({ line: 2, column: 1 });
+    ).toEqual({ line: 8, column: 5, confidence: "exact" });
   });
 
   it("refuses a match when a script has changed the page (stable attributes differ)", () => {
@@ -54,5 +53,29 @@ describe("locateInHtml", () => {
       locateInHtml(PAGE, "html > body > main:nth-child(2) > p:nth-child(2)", "<p>"),
     ).toBeNull();
     expect(locateInHtml(PAGE, "html > body > aside", "<aside>")).toBeNull();
+  });
+
+  it("is exact only when attributes or text tie the element to the file (review p3-s10)", () => {
+    const list = `<!doctype html>
+<html><body><ul>
+<li>A</li>
+<li>B</li>
+</ul></body></html>`;
+    // A script put a new <li> first: the live li:nth-child(2) says "A", the file's says "B".
+    expect(locateInHtml(list, "html > body > ul > li:nth-child(2)", "<li>A</li>")).toMatchObject({
+      line: 4,
+      confidence: "heuristic",
+    });
+    // Same text: the same element.
+    expect(locateInHtml(list, "html > body > ul > li:nth-child(2)", "<li>B</li>")).toMatchObject({
+      line: 4,
+      confidence: "exact",
+    });
+    // <html> exists once per document: the path alone names it.
+    expect(locateInHtml(PAGE, "html", "<html>")).toEqual({
+      line: 2,
+      column: 1,
+      confidence: "exact",
+    });
   });
 });

@@ -44,6 +44,8 @@ describe("Next 16 with the loader: attribute host + stack owners", () => {
 
   it("adds Server Component call sites to the exact host", () => {
     expect(sourcesOf(result, "image-alt")).toEqual([
+      "exact attribute app/page.tsx:23:54 ← Badges@app/page.tsx:13:7",
+      "exact attribute app/page.tsx:23:7 ← Badges@app/page.tsx:13:7",
       "exact attribute components/ProductCard.tsx:9:7 ← ProductCard@app/page.tsx:9:7",
     ]);
   });
@@ -78,6 +80,20 @@ describe("Next 16 without the loader: stacks alone", () => {
     expect(sourcesOf(result, "r11y-keyboard")[0]).toMatch(
       /^exact stack components\/Wishlist\.tsx:9:5 ← Wishlist@app\/page\.tsx:11:7/,
     );
+  });
+});
+
+describe("Next 16 without the loader: two elements of one kind on one line", () => {
+  let result: ScanResult;
+  beforeAll(async () => {
+    result = await scanFixture("next-shop", { R11Y_NO_LOADER: "1" });
+  });
+
+  it("gives the line as a guess, never as exact (review p3-s10)", () => {
+    expect(sourcesOf(result, "image-alt").slice(1)).toEqual([
+      "heuristic stack app/page.tsx:23 ← Badges@app/page.tsx:13:7",
+      "heuristic stack app/page.tsx:23 ← Badges@app/page.tsx:13:7",
+    ]);
   });
 });
 

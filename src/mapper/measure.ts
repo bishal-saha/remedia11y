@@ -20,7 +20,10 @@ export interface LocationLabel {
   page: string;
   state?: string;
   count: number;
-  /** "file:line", or null when the element is rendered inside a library. */
+  /**
+   * "file:line" or "file:line:col", or null when the element is rendered inside a library. With a
+   * column, the mapping must match it too: right line, wrong element is wrong.
+   */
   host: string | null;
   fixAt: string;
 }
@@ -39,7 +42,12 @@ export interface MappingScore {
   missing: string[];
 }
 
-const fileLine = (at: SourceLocation) => `${at.file}:${at.line}`;
+/** Does a location match a label written as file:line or file:line:col? */
+export function matches(at: SourceLocation | null | undefined, label: string): boolean {
+  if (at === null || at === undefined) return false;
+  const full = `${at.file}:${at.line}:${at.column}`;
+  return label === full || label === `${at.file}:${at.line}`;
+}
 
 export function measureMapping(
   findings: readonly Finding[],
@@ -63,14 +71,19 @@ export function measureMapping(
 
   for (const finding of findings) {
     const page = new URL(finding.pageUrl).pathname;
-    const slot = left.find(
+    const source = finding.source;
+    const candidates = left.filter(
       ({ label, remaining }) =>
         remaining > 0 &&
         label.rule === finding.ruleId &&
         label.page === page &&
         (label.state ?? "default") === finding.state,
     );
-    const source = finding.source;
+    // Two findings of one rule on one page (two small buttons on one line): pair each with the
+    // label of its own location when there is one, so the order of findings does not matter.
+    const slot =
+      candidates.find(({ label }) => label.host !== null && matches(source?.host, label.host)) ??
+      candidates[0];
     bump(score.byMethod, source?.method ?? "unmapped");
     bump(score.byConfidence, source?.confidence ?? "unmapped");
     if (slot === undefined) {
@@ -79,15 +92,15 @@ export function measureMapping(
     }
     slot.remaining--;
     const { label } = slot;
-    const host = source?.host ? fileLine(source.host) : null;
+    const hostRight = label.host !== null && matches(source?.host, label.host);
     if (label.host !== null) {
       score.hostChecked++;
-      if (host === label.host && source?.confidence !== "heuristic") score.hostCorrect++;
+      if (hostRight && source?.confidence !== "heuristic") score.hostCorrect++;
     }
-    if (source?.confidence === "exact" && host !== label.host) score.wrongExact++;
+    if (source?.confidence === "exact" && !hostRight) score.wrongExact++;
     if (source !== undefined && source.confidence !== "heuristic") {
-      const offered = [host, ...source.owners.map((o) => fileLine(o.at))];
-      if (offered.includes(label.fixAt)) score.editFound++;
+      const offered = [source.host, ...source.owners.map((o) => o.at)];
+      if (offered.some((at) => matches(at, label.fixAt))) score.editFound++;
     }
   }
   for (const { label, remaining } of left) {
