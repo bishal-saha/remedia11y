@@ -1,0 +1,11 @@
+{
+  "url": "http://127.0.0.1:4173/",
+  "maxPages": 20,
+  "journeys": [
+    {
+      "name": "contact form errors",
+      "path": "/contact.html",
+      "steps": [{ "fill": { "selector": "#email", "value": "not-an-email" } }, { "click": "#send" }, { "waitFor": "#email-error:not([hidden])" }]
+    }
+  ]
+}

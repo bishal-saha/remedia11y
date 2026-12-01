@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Boots · Kestrel Outfitters</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="site-header">
+    <a href="index.html" class="logo"><img src="logo.svg" alt="Kestrel Outfitters" width="140" height="32"></a>
+    <button type="button" class="menu-toggle" aria-expanded="false" aria-controls="menu">Menu</button>
+    <ul id="menu" class="menu" hidden>
+      <li><a href="index.html">Home</a></li>
+      <li><a href="category.html">Boots</a></li>
+      <li><a href="category.html" class="sale"><span class="icon-tag"></span></a></li>
+    </ul>
+    <nav aria-label="Main">
+      <a href="category.html">Boots</a>
+      <a href="product.html">Ridge Trail Boot</a>
+      <a href="cart.html">Cart</a>
+      <a href="contact.html">Contact</a>
+    </nav>
+  </header>
+  <main>
+    <h1>Boots</h1>
+    <ul class="cards">
+      <li class="card">
+        <h2><a href="product.html">Ridge Trail Boot</a></h2>
+        <p>£129</p>
+        <!-- SEEDED button-name: icon-only button without a name (same on every card) -->
+        <button type="button" class="quick-view"><span class="icon-eye"></span></button>
+        <!-- SEEDED target-size: 16px buttons packed together -->
+        <span class="tiny-actions"><button type="button" class="tiny" aria-label="Add Ridge Trail Boot to wishlist">+</button><button type="button" class="tiny" aria-label="Compare Ridge Trail Boot">=</button></span>
+      </li>
+      <li class="card">
+        <h2><a href="product.html">Scree Runner</a></h2>
+        <p>£99</p>
+        <button type="button" class="quick-view"><span class="icon-eye"></span></button>
+        <span class="tiny-actions"><button type="button" class="tiny" aria-label="Add Scree Runner to wishlist">+</button><button type="button" class="tiny" aria-label="Compare Scree Runner">=</button></span>
+      </li>
+    </ul>
+  </main>
+  <footer class="site-footer">
+    <p>Kestrel Outfitters is a fictional shop used to demonstrate remedia11y.</p>
+    <a href="https://example.invalid/kestrel" class="social"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8"/></svg></a>
+  </footer>
+  <script src="app.js"></script>
+</body>
+</html>

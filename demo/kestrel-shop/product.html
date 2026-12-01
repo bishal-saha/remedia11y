@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ridge Trail Boot · Kestrel Outfitters</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="site-header">
+    <a href="index.html" class="logo"><img src="logo.svg" alt="Kestrel Outfitters" width="140" height="32"></a>
+    <button type="button" class="menu-toggle" aria-expanded="false" aria-controls="menu">Menu</button>
+    <ul id="menu" class="menu" hidden>
+      <li><a href="index.html">Home</a></li>
+      <li><a href="category.html">Boots</a></li>
+      <li><a href="category.html" class="sale"><span class="icon-tag"></span></a></li>
+    </ul>
+    <nav aria-label="Main">
+      <a href="category.html">Boots</a>
+      <a href="product.html">Ridge Trail Boot</a>
+      <a href="cart.html">Cart</a>
+      <a href="contact.html">Contact</a>
+    </nav>
+  </header>
+  <main>
+    <h1>Ridge Trail Boot</h1>
+    <!-- SEEDED image-alt: product photo without alt -->
+    <img src="boot.svg" class="product-photo" width="300" height="300">
+    <p>Waterproof leather, Vibram sole, 1.2 kg a pair.</p>
+    <details class="size-guide">
+      <summary>Size guide</summary>
+      <!-- SEEDED image-alt, only when the size guide is open -->
+      <img src="size-chart.svg" width="300" height="120">
+    </details>
+    <button type="button" id="newsletter-open" aria-haspopup="dialog">Join the newsletter</button>
+    <div id="newsletter" role="dialog" aria-modal="true" aria-labelledby="newsletter-title" hidden>
+      <h2 id="newsletter-title">Newsletter</h2>
+      <!-- SEEDED label, only when the dialog is open: input without a label -->
+      <input type="email" id="newsletter-email">
+      <button type="button" id="newsletter-close">Close</button>
+    </div>
+  </main>
+  <footer class="site-footer">
+    <p>Kestrel Outfitters is a fictional shop used to demonstrate remedia11y.</p>
+    <a href="https://example.invalid/kestrel" class="social"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8"/></svg></a>
+  </footer>
+  <script src="app.js"></script>
+</body>
+</html>
