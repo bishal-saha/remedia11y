@@ -9,4 +9,6 @@ const config: NextConfig = {
   turbopack: { root: import.meta.dirname },
 };
 
-export default withRemedia11y(config);
+// R11Y_NO_LOADER=1 runs the app without the loader: tests use it to measure mapping through
+// React's stacks alone.
+export default process.env.R11Y_NO_LOADER ? config : withRemedia11y(config);

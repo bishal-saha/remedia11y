@@ -1,5 +1,6 @@
 /** The scan configuration: a JSON file, overridden by command-line flags, validated by zod. */
 import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { z } from "zod";
 
 const selector = z.string().min(1);
@@ -67,6 +68,17 @@ export const ScanConfigSchema = z.strictObject({
       reflow: z.boolean().default(true),
     })
     .default({ keyboard: true, focusVisible: true, focusNotObscured: true, reflow: true }),
+  /**
+   * Where the scanned site's source code is (phase 3). With `root`, findings are also mapped
+   * through React's dev stacks and source maps; files are only ever read from inside it.
+   */
+  source: z
+    .strictObject({
+      root: z.string().min(1).optional(),
+      /** A static site: the folder its files are served from (URL path = file path). */
+      static: z.string().min(1).optional(),
+    })
+    .default({}),
   /** Most Tab presses per page state in the keyboard walk. */
   maxTabStops: z.int().min(1).max(2_000).default(200),
   /** URLs containing any of these substrings are not crawled (replaces DEFAULT_EXCLUDE). */
@@ -103,6 +115,14 @@ export function loadConfig(
       fromFile = JSON.parse(text) as Record<string, unknown>;
     } catch {
       throw new ConfigError(`${path} is not valid JSON`);
+    }
+  }
+  // Folders in a config file are relative to the file, wherever the command runs from.
+  const source = fromFile.source as Record<string, unknown> | undefined;
+  if (path !== undefined && source !== null && typeof source === "object") {
+    for (const key of ["root", "static"]) {
+      const value = source[key];
+      if (typeof value === "string" && value !== "") source[key] = resolve(dirname(path), value);
     }
   }
   const defined = Object.fromEntries(

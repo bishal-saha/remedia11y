@@ -9,7 +9,7 @@ import { checkReflow, REFLOW_VIEWPORT, runCustomChecks } from "../checks/index.t
 import type { Journey, ScanConfig } from "../config.ts";
 import { type PageContext, runAxe } from "../engine/axe.ts";
 import { normaliseSelector } from "../group.ts";
-import { mapSources } from "../mapper/index.ts";
+import { type MappingContext, mappingContext, mapSources } from "../mapper/index.ts";
 import type { Finding } from "../model.ts";
 import { discoverToggles, openToggle, runJourney, type Toggle } from "./states.ts";
 import { isExcluded, normaliseUrl, resolveLinks, sameOrigin } from "./urls.ts";
@@ -49,7 +49,13 @@ export async function crawl(config: ScanConfig, options: CrawlOptions = {}): Pro
   if (startUrl === null) throw new Error(`not an http(s) URL: ${config.url}`);
   const log = options.log ?? (() => {});
   const browser = options.browser ?? (await chromium.launch());
-  const tabs: Tabs = { browser, config };
+  const tabs: Tabs = {
+    browser,
+    config,
+    ...(config.source.root === undefined
+      ? {}
+      : { mapping: mappingContext(config.source.root, startUrl) }),
+  };
   const startedAt = new Date().toISOString();
 
   const pages: PageRecord[] = [];
@@ -109,6 +115,8 @@ interface PageScan {
 interface Tabs {
   browser: Browser;
   config: ScanConfig;
+  /** Source mapping through React stacks, when config.source.root is set. */
+  mapping?: MappingContext;
 }
 
 /**
@@ -153,7 +161,7 @@ async function scanPage(
       if (!sameOrigin(page.url(), startUrl)) {
         return failed(record, `redirected off the site to ${page.url()}`);
       }
-      const findings = await axe(page, { pageUrl: url, state: "default" });
+      const findings = await axe(page, { pageUrl: url, state: "default" }, tabs);
       record.states.push("default");
       const hrefs = await page.$$eval("a[href]", (as) =>
         as.map((a) => a.getAttribute("href") ?? ""),
@@ -220,7 +228,10 @@ async function scanToggles(tabs: Tabs, scan: PageScan, startUrl: string): Promis
         throw new Error(`the click navigated to ${page.url()}`);
       }
       const ctx = { pageUrl: record.url, state };
-      const found = [...(await axe(page, ctx)), ...(await customChecks(page, ctx, tabs, record))];
+      const found = [
+        ...(await axe(page, ctx, tabs)),
+        ...(await customChecks(page, ctx, tabs, record)),
+      ];
       added.push(...onlyNew(found, [...scan.findings, ...added]));
     });
   }
@@ -261,7 +272,7 @@ async function scanJourney(
       throw new Error(`the journey left the site: ${page.url()}`);
     const ctx = { pageUrl: url, state };
     const found = [
-      ...(await axe(page, ctx)),
+      ...(await axe(page, ctx, tabs)),
       ...(await customChecks(page, ctx, tabs, record as PageRecord)),
     ];
     added = onlyNew(
@@ -307,6 +318,7 @@ async function scanReflow(tabs: Tabs, record: PageRecord, startUrl: string): Pro
       found = await mapSources(
         page,
         await checkReflow(page, { pageUrl: record.url, state: REFLOW_STATE }),
+        tabs.mapping,
       );
     },
     REFLOW_VIEWPORT,
@@ -334,7 +346,7 @@ async function customChecks(
     });
     if (result.unfinished !== undefined)
       record.stateErrors.push(`${ctx.state}: ${result.unfinished}`);
-    return await mapSources(page, result.findings);
+    return await mapSources(page, result.findings, tabs.mapping);
   } catch (error) {
     record.stateErrors.push(`${ctx.state}: keyboard and focus checks failed: ${firstLine(error)}`);
     return [];
@@ -342,6 +354,6 @@ async function customChecks(
 }
 
 /** axe on the page as it is now, each finding mapped to source while its element still exists. */
-async function axe(page: Page, ctx: PageContext): Promise<Finding[]> {
-  return mapSources(page, await runAxe(page, ctx));
+async function axe(page: Page, ctx: PageContext, tabs: Tabs): Promise<Finding[]> {
+  return mapSources(page, await runAxe(page, ctx), tabs.mapping);
 }

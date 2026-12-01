@@ -18,6 +18,7 @@ describe("parseConfig", () => {
       journeys: [],
       checks: { keyboard: true, focusVisible: true, focusNotObscured: true, reflow: true },
       maxTabStops: 200,
+      source: {},
       exclude: DEFAULT_EXCLUDE,
     });
     expect(DEFAULT_EXCLUDE).toContain("logout");

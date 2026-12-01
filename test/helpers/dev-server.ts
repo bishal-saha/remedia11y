@@ -18,14 +18,15 @@ export async function startDevServer(
   cwd: string,
   command: readonly string[],
   port: number,
-  timeoutMs = 120_000,
+  options: { timeoutMs?: number; env?: Record<string, string> } = {},
 ): Promise<DevServer> {
+  const timeoutMs = options.timeoutMs ?? 120_000;
   const [bin, ...args] = command as [string, ...string[]];
   const child: ChildProcess = spawn(bin, args, {
     cwd,
     detached: true,
     stdio: ["ignore", "pipe", "pipe"],
-    env: { ...process.env, NEXT_TELEMETRY_DISABLED: "1", BROWSER: "none" },
+    env: { ...process.env, NEXT_TELEMETRY_DISABLED: "1", BROWSER: "none", ...options.env },
   });
   let log = "";
   child.stdout?.on("data", (chunk: Buffer) => {

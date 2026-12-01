@@ -6,7 +6,7 @@
  * limit was hit) · 3 bad arguments, bad config or an unexpected error.
  */
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, resolve } from "node:path";
 import { Command, InvalidArgumentError } from "commander";
 import { ConfigError, loadConfig } from "./config.ts";
 import { groupFindings } from "./group.ts";
@@ -33,6 +33,7 @@ interface ScanOptions {
   maxDepth?: number;
   autoStates: boolean;
   quiet?: boolean;
+  source?: string;
 }
 
 async function scanCommand(url: string | undefined, options: ScanOptions): Promise<number> {
@@ -44,6 +45,8 @@ async function scanCommand(url: string | undefined, options: ScanOptions): Promi
     // Commander sets autoStates=true unless --no-auto-states; only pass it when switched off.
     autoStates: options.autoStates ? undefined : false,
   });
+  // --source replaces the config file's source root (relative to where the command runs).
+  if (options.source !== undefined) config.source.root = resolve(options.source);
   const log = options.quiet ? undefined : (message: string) => console.error(message);
   // Loaded only when scanning: Playwright and axe take seconds to import, --help should not.
   const { crawl } = await import("./crawl/crawler.ts");
@@ -132,6 +135,7 @@ export function buildProgram(setExit: (code: number) => void): Command {
     .option("--max-pages <n>", "stop after this many pages", positiveInt)
     .option("--max-depth <n>", "follow links this many clicks deep", positiveInt)
     .option("--no-auto-states", "do not open menus, disclosures and dialogs automatically")
+    .option("--source <dir>", "the site's source folder: map findings through React dev stacks")
     .option("-q, --quiet", "no progress lines on stderr")
     .action(async (url: string | undefined, options: ScanOptions) => {
       setExit(await scanCommand(url, options));
