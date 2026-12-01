@@ -1,0 +1,30 @@
+{
+  "comment": "Everything a full scan of the demo shop (remedia11y.config.json) must find: rule, page path, state and number of failing elements. Exactly these, nothing more. 12 issues after grouping.",
+  "issues": 12,
+  "occurrences": [
+    { "rule": "image-alt", "page": "/", "state": "default", "count": 1 },
+    { "rule": "color-contrast", "page": "/", "state": "default", "count": 1 },
+    { "rule": "link-name", "page": "/", "state": "default", "count": 1 },
+    { "rule": "link-name", "page": "/", "state": "toggle: Menu", "count": 1 },
+
+    { "rule": "button-name", "page": "/category.html", "state": "default", "count": 2 },
+    { "rule": "target-size", "page": "/category.html", "state": "default", "count": 4 },
+    { "rule": "link-name", "page": "/category.html", "state": "default", "count": 1 },
+    { "rule": "link-name", "page": "/category.html", "state": "toggle: Menu", "count": 1 },
+
+    { "rule": "image-alt", "page": "/product.html", "state": "default", "count": 1 },
+    { "rule": "link-name", "page": "/product.html", "state": "default", "count": 1 },
+    { "rule": "link-name", "page": "/product.html", "state": "toggle: Menu", "count": 1 },
+    { "rule": "image-alt", "page": "/product.html", "state": "toggle: Size guide", "count": 1 },
+    { "rule": "label", "page": "/product.html", "state": "toggle: Join the newsletter", "count": 1 },
+
+    { "rule": "html-has-lang", "page": "/cart.html", "state": "default", "count": 1 },
+    { "rule": "label", "page": "/cart.html", "state": "default", "count": 1 },
+    { "rule": "link-name", "page": "/cart.html", "state": "default", "count": 1 },
+    { "rule": "link-name", "page": "/cart.html", "state": "toggle: Menu", "count": 1 },
+
+    { "rule": "link-name", "page": "/contact.html", "state": "default", "count": 1 },
+    { "rule": "link-name", "page": "/contact.html", "state": "toggle: Menu", "count": 1 },
+    { "rule": "color-contrast", "page": "/contact.html", "state": "journey: contact form errors", "count": 1 }
+  ]
+}
