@@ -2,8 +2,9 @@
 /**
  * remedia11y command line.
  *
- * Exit codes: 0 no issues · 1 issues found · 2 scan incomplete (pages or states failed, or a
- * limit was hit) · 3 bad arguments, bad config or an unexpected error.
+ * Exit codes: 0 no issues · 1 issues found (ci: new issues or stale baseline entries) · 2 scan
+ * incomplete (pages or states failed, or a limit was hit) · 3 bad arguments, bad config or an
+ * unexpected error.
  */
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -17,6 +18,7 @@ import { plural, printable, renderSummary, toJson } from "./report.ts";
 export const EXIT = { clean: 0, issues: 1, incomplete: 2, error: 3 } as const;
 const DEFAULT_CONFIG = "remedia11y.config.json";
 const DEFAULT_DB = ".remedia11y/register.db";
+const DEFAULT_BASELINE = "remedia11y.baseline.json";
 
 function positiveInt(value: string): number {
   const n = Number(value);
@@ -167,6 +169,68 @@ async function fixCommand(url: string | undefined, options: FixCliOptions): Prom
   return run.scan.complete ? EXIT.clean : EXIT.incomplete;
 }
 
+interface CiCliOptions {
+  config?: string;
+  baseline: string;
+  source?: string;
+  start?: string;
+  startTimeout?: number;
+  updateBaseline?: boolean;
+  force?: boolean;
+  maxPages?: number;
+  quiet?: boolean;
+}
+
+function ciConfig(url: string | undefined, options: CiCliOptions) {
+  const configPath = options.config ?? (existsSync(DEFAULT_CONFIG) ? DEFAULT_CONFIG : undefined);
+  const config = loadConfig(configPath, { url, maxPages: options.maxPages });
+  if (options.source !== undefined) config.source.root = resolve(options.source);
+  return config;
+}
+
+function ciOptions(options: CiCliOptions) {
+  const log = options.quiet ? undefined : (message: string) => console.error(message);
+  return {
+    baselineFile: options.baseline,
+    ...(options.start === undefined ? {} : { start: options.start }),
+    ...(options.startTimeout === undefined ? {} : { startTimeoutMs: options.startTimeout * 1000 }),
+    ...(log === undefined ? {} : { log }),
+  };
+}
+
+async function baselineCommand(url: string | undefined, options: CiCliOptions): Promise<number> {
+  const config = ciConfig(url, options);
+  const { writeBaseline } = await import("./ci/run.ts");
+  const result = await writeBaseline(config, {
+    ...ciOptions(options),
+    force: options.force ?? false,
+  });
+  console.log(`Wrote ${options.baseline}: ${plural(result.entries, "known issue")}. Commit it.`);
+  if (!result.complete) {
+    console.error(
+      "warning: the scan was incomplete (some pages or states failed or a limit was hit)",
+    );
+    return EXIT.incomplete;
+  }
+  return EXIT.clean;
+}
+
+async function ciCommand(url: string | undefined, options: CiCliOptions): Promise<number> {
+  const config = ciConfig(url, options);
+  const { runCi, writeStepSummary } = await import("./ci/run.ts");
+  const run = await runCi(config, {
+    ...ciOptions(options),
+    update: options.updateBaseline ?? false,
+  });
+  process.stdout.write(run.text);
+  try {
+    writeStepSummary(run.markdown);
+  } catch (error) {
+    console.error(`warning: could not write the job summary: ${String(error)}`);
+  }
+  return run.ok ? EXIT.clean : EXIT.issues;
+}
+
 export function buildProgram(setExit: (code: number) => void): Command {
   const program = new Command()
     .name("remedia11y")
@@ -212,6 +276,46 @@ export function buildProgram(setExit: (code: number) => void): Command {
     });
 
   program
+    .command("baseline")
+    .description("scan and write the baseline of known issues for remedia11y ci (commit the file)")
+    .argument("[url]", "start URL (or set url in the config file)")
+    .option("-c, --config <file>", `config file (default: ${DEFAULT_CONFIG} if present)`)
+    .option("--baseline <file>", "baseline file", DEFAULT_BASELINE)
+    .option("--source <dir>", "the site's source folder (adds source lines to the entries)")
+    .option("--start <command>", "start the app with this shell command first, stop it after")
+    .option(
+      "--start-timeout <s>",
+      "seconds to wait for the app to answer (default: 120)",
+      positiveInt,
+    )
+    .option("--force", "replace an existing baseline")
+    .option("--max-pages <n>", "stop after this many pages", positiveInt)
+    .option("-q, --quiet", "no progress lines on stderr")
+    .action(async (url: string | undefined, options: CiCliOptions) => {
+      setExit(await baselineCommand(url, options));
+    });
+
+  program
+    .command("ci")
+    .description("scan and compare with the baseline: fail on new issues and on stale entries")
+    .argument("[url]", "start URL (or set url in the config file)")
+    .option("-c, --config <file>", `config file (default: ${DEFAULT_CONFIG} if present)`)
+    .option("--baseline <file>", "baseline file", DEFAULT_BASELINE)
+    .option("--source <dir>", "the site's source folder (adds source lines to the report)")
+    .option("--start <command>", "start the app with this shell command first, stop it after")
+    .option(
+      "--start-timeout <s>",
+      "seconds to wait for the app to answer (default: 120)",
+      positiveInt,
+    )
+    .option("--update-baseline", "accept this scan: remove stale entries, add new issues")
+    .option("--max-pages <n>", "stop after this many pages", positiveInt)
+    .option("-q, --quiet", "no progress lines on stderr")
+    .action(async (url: string | undefined, options: CiCliOptions) => {
+      setExit(await ciCommand(url, options));
+    });
+
+  program
     .command("init")
     .description("show how to set up source mapping for a project (changes nothing)")
     .argument("[dir]", "the project folder", ".")
@@ -247,7 +351,8 @@ export async function main(argv: readonly string[]): Promise<number> {
       return EXIT.clean;
     }
     if (commanderCode?.startsWith("commander.")) return EXIT.error;
-    console.error(error instanceof ConfigError ? error.message : `error: ${String(error)}`);
+    const known = error instanceof ConfigError || (error as Error)?.name === "BaselineError";
+    console.error(known ? (error as Error).message : `error: ${String(error)}`);
     return EXIT.error;
   }
   return code;
