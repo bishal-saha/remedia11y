@@ -7,8 +7,9 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { type Browser, chromium, type Page } from "playwright";
 import { checkReflow, REFLOW_VIEWPORT, runCustomChecks } from "../checks/index.ts";
 import type { Journey, ScanConfig } from "../config.ts";
-import { runAxe } from "../engine/axe.ts";
+import { type PageContext, runAxe } from "../engine/axe.ts";
 import { normaliseSelector } from "../group.ts";
+import { mapSources } from "../mapper/index.ts";
 import type { Finding } from "../model.ts";
 import { discoverToggles, openToggle, runJourney, type Toggle } from "./states.ts";
 import { isExcluded, normaliseUrl, resolveLinks, sameOrigin } from "./urls.ts";
@@ -152,7 +153,7 @@ async function scanPage(
       if (!sameOrigin(page.url(), startUrl)) {
         return failed(record, `redirected off the site to ${page.url()}`);
       }
-      const findings = await runAxe(page, { pageUrl: url, state: "default" });
+      const findings = await axe(page, { pageUrl: url, state: "default" });
       record.states.push("default");
       const hrefs = await page.$$eval("a[href]", (as) =>
         as.map((a) => a.getAttribute("href") ?? ""),
@@ -219,10 +220,7 @@ async function scanToggles(tabs: Tabs, scan: PageScan, startUrl: string): Promis
         throw new Error(`the click navigated to ${page.url()}`);
       }
       const ctx = { pageUrl: record.url, state };
-      const found = [
-        ...(await runAxe(page, ctx)),
-        ...(await customChecks(page, ctx, tabs, record)),
-      ];
+      const found = [...(await axe(page, ctx)), ...(await customChecks(page, ctx, tabs, record))];
       added.push(...onlyNew(found, [...scan.findings, ...added]));
     });
   }
@@ -263,7 +261,7 @@ async function scanJourney(
       throw new Error(`the journey left the site: ${page.url()}`);
     const ctx = { pageUrl: url, state };
     const found = [
-      ...(await runAxe(page, ctx)),
+      ...(await axe(page, ctx)),
       ...(await customChecks(page, ctx, tabs, record as PageRecord)),
     ];
     added = onlyNew(
@@ -306,7 +304,10 @@ async function scanReflow(tabs: Tabs, record: PageRecord, startUrl: string): Pro
       if (!sameOrigin(page.url(), startUrl)) {
         throw new Error(`redirected off the site to ${page.url()}`);
       }
-      found = await checkReflow(page, { pageUrl: record.url, state: REFLOW_STATE });
+      found = await mapSources(
+        page,
+        await checkReflow(page, { pageUrl: record.url, state: REFLOW_STATE }),
+      );
     },
     REFLOW_VIEWPORT,
   );
@@ -333,9 +334,14 @@ async function customChecks(
     });
     if (result.unfinished !== undefined)
       record.stateErrors.push(`${ctx.state}: ${result.unfinished}`);
-    return result.findings;
+    return await mapSources(page, result.findings);
   } catch (error) {
     record.stateErrors.push(`${ctx.state}: keyboard and focus checks failed: ${firstLine(error)}`);
     return [];
   }
+}
+
+/** axe on the page as it is now, each finding mapped to source while its element still exists. */
+async function axe(page: Page, ctx: PageContext): Promise<Finding[]> {
+  return mapSources(page, await runAxe(page, ctx));
 }
