@@ -184,7 +184,7 @@ async function fromStack(
     return only === undefined
       ? // Several <tag>s on that line, or none written as <tag> (createElement, a variable tag):
         // the line is right but which element is not certain.
-        { confidence: "heuristic", method: "stack", host: at, owners }
+        { confidence: "heuristic", method: "stack", host: { ...at, column: 0 }, owners }
       : { confidence: "exact", method: "stack", host: { ...at, column: only.column }, owners };
   }
   if (resolved.kind === "external" && owners.length > 0) {

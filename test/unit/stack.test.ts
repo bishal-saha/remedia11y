@@ -113,7 +113,7 @@ describe("Symbolicator.resolve (review p3-s10)", () => {
   it("tells a library frame (external) from one it cannot read (unknown)", async () => {
     expect(await s.resolve(frame(own))).toEqual({
       kind: "project",
-      at: { file: "components/Card.tsx", line: 1, column: 0 },
+      at: { file: "components/Card.tsx", line: 1, column: 1 },
     });
     expect(await s.resolve(frame(library))).toEqual({ kind: "external" });
     // No map: maybe project code, maybe not. Never to be treated as a library.

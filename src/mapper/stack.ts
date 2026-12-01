@@ -97,7 +97,8 @@ export class Symbolicator {
     const file = this.projectFile(origin.fileName, frame.url);
     return file === null
       ? { kind: "external" }
-      : { kind: "project", at: { file, line: origin.lineNumber, column: 0 } };
+      : // Stack callers ignore the column (it points at the compiled jsx() call); CSS callers use it.
+        { kind: "project", at: { file, line: origin.lineNumber, column: origin.columnNumber } };
   }
 
   /** The project file and line a frame came from, or null. */
@@ -162,7 +163,10 @@ export class Symbolicator {
   async #load(chunkUrl: string): Promise<SourceMap | null> {
     const code = await this.#read(chunkUrl);
     if (code === null) return null;
-    const comment = /\/\/[#@] sourceMappingURL=(\S+)\s*$/.exec(code.trimEnd())?.[1];
+    // JavaScript: //# sourceMappingURL=x   CSS: /*# sourceMappingURL=x */
+    const comment = /(?:\/\/|\/\*)[#@] sourceMappingURL=([^\s*]+)\s*(?:\*\/)?$/.exec(
+      code.trimEnd(),
+    )?.[1];
     let json: string | null = null;
     if (comment?.startsWith("data:")) {
       const comma = comment.indexOf(",");
