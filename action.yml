@@ -1,0 +1,67 @@
+# remedia11y as a GitHub Action: scan the running app and fail on new accessibility issues or
+# stale baseline entries (see README "CI"). Inputs reach the shell only through environment
+# variables, never interpolated into a script.
+name: remedia11y
+description: Scan a running web app for WCAG 2.2 issues and fail only on new ones (against a committed baseline).
+author: Bishal Saha
+branding:
+  icon: check-circle
+  color: purple
+inputs:
+  url:
+    description: Start URL of the app (or set url in the config file).
+    required: false
+    default: ""
+  start:
+    description: Shell command that starts the app; it is stopped again after the scan.
+    required: false
+    default: ""
+  config:
+    description: remedia11y config file (default remedia11y.config.json when present).
+    required: false
+    default: ""
+  baseline:
+    description: Baseline file, committed in the repository.
+    required: false
+    default: remedia11y.baseline.json
+  comment:
+    description: Post the report as one comment on the pull request ("true" or "false"). Needs pull-requests write permission.
+    required: false
+    default: "true"
+  working-directory:
+    description: Folder to run in (the app's folder in a monorepo).
+    required: false
+    default: "."
+  node-version:
+    description: Node.js version for remedia11y (24 or later).
+    required: false
+    default: "24"
+outputs:
+  result:
+    description: pass, fail (new issues or stale baseline entries) or error.
+    value: ${{ steps.ci.outputs.result }}
+runs:
+  using: composite
+  steps:
+    - name: Set up Node.js
+      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version: ${{ inputs.node-version }}
+    - name: Install remedia11y and Chromium
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: |
+        npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+        npx playwright install --with-deps chromium
+    - name: Check accessibility against the baseline
+      id: ci
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+        R11Y_URL: ${{ inputs.url }}
+        R11Y_START: ${{ inputs.start }}
+        R11Y_CONFIG: ${{ inputs.config }}
+        R11Y_BASELINE: ${{ inputs.baseline }}
+        R11Y_COMMENT: ${{ inputs.comment }}
+      run: bash "$GITHUB_ACTION_PATH/action/run.sh"

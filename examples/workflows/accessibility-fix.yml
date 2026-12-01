@@ -1,0 +1,38 @@
+# Run by hand (Actions → Accessibility fixes → Run workflow): fix what remedia11y can verify and
+# open one pull request per fix. Every PR shows its evidence and what a reviewer must check.
+# Note: pull requests opened with GITHUB_TOKEN do not start other workflows; push a commit to a
+# PR (or use a GitHub App token) to run your checks on it.
+name: Accessibility fixes
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write # push the remedia11y/* branches
+  pull-requests: write # open the pull requests
+
+jobs:
+  fix:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # remedia11y pr needs the history of the base branch
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Start the app
+        run: |
+          npm run start > app.log 2>&1 &
+          for i in $(seq 60); do curl -fs http://localhost:3000/ > /dev/null && exit 0; sleep 2; done
+          cat app.log; exit 1
+      - name: Fix and verify
+        run: npx remedia11y fix http://localhost:3000/
+      - name: Open pull requests
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: npx remedia11y pr --push

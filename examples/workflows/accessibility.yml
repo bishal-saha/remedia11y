@@ -1,0 +1,30 @@
+# Check every pull request: fail on new accessibility issues and on stale baseline entries, and
+# keep one report comment on the PR. Copy to .github/workflows/ and adjust the app commands.
+name: Accessibility
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  pull-requests: write # the report comment; on PRs from forks the token is read-only and the comment is skipped
+
+jobs:
+  remedia11y:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      # Pin to a release commit SHA once remedia11y is published.
+      - uses: bishal-saha/remedia11y@v0
+        with:
+          start: npm run start
+          url: http://localhost:3000/
