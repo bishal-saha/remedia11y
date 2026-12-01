@@ -48,6 +48,14 @@ export type Skip =
   | { kind: "not-mapped"; reason: string };
 
 export type FixOutcome =
-  | { kind: "verified"; issue: Issue; proposal: FixProposal; patch: string; notes: string[] }
+  | {
+      kind: "verified";
+      issue: Issue;
+      proposal: FixProposal;
+      patch: string;
+      notes: string[];
+      /** Set when the words were drafted by a model: a person must review them. */
+      draft?: { text: string; reason: string; model: string };
+    }
   | { kind: "rejected"; issue: Issue; proposal: FixProposal; reasons: string[] }
   | ({ issue: Issue } & Skip);

@@ -16,17 +16,21 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { type Browser, chromium, type Page } from "playwright";
 import type { ScanConfig } from "../config.ts";
 import { crawl, type ScanResult } from "../crawl/crawler.ts";
-import { groupFindings, type Issue, looseFingerprint } from "../group.ts";
+import { groupFindings, type Issue } from "../group.ts";
+import { collectContext } from "../llm/context.ts";
+import { kindFor, rejectDraft, type TextDrafter } from "../llm/drafter.ts";
+import { namePlacement } from "../llm/name-source.ts";
 import { Symbolicator } from "../mapper/stack.ts";
 import type { Finding } from "../model.ts";
 import { contrastColor, focusVisibleSelector, reflowMaxWidth } from "./codemods/css.ts";
 import { addLang, type CodemodResult, divToButton } from "./codemods/markup.ts";
+import { writeName } from "./codemods/text.ts";
 import { type CssContext, locateDeclaration } from "./css.ts";
 import { applyEdits, unifiedDiff, Workspace } from "./edits.ts";
 import type { FixOutcome, FixProposal, TextEdit } from "./model.ts";
 import { captureState, type StateCapture, withState } from "./replay.ts";
 import { riskyContext, triage } from "./triage.ts";
-import { compareStates, type Verdict } from "./verify.ts";
+import { compareStates, fixedIn, stillThere, type Verdict } from "./verify.ts";
 
 export interface FixOptions {
   apply: boolean;
@@ -38,6 +42,10 @@ export interface FixOptions {
   log?: (message: string) => void;
   /** Reuse a browser (tests). */
   browser?: Browser;
+  /** Draft the words for "needs text" issues (phase 5). Without it, they stay "needs text". */
+  drafter?: TextDrafter;
+  /** Stop drafting once this much has been spent (US$). */
+  maxCostUsd?: number;
 }
 
 export interface FixRun {
@@ -48,6 +56,8 @@ export interface FixRun {
   /** Files of the combined patch (dry run) or changed (apply), project-relative. */
   files: string[];
   patchDir: string | null;
+  /** When a drafter was used: which model, how many calls, what they cost. */
+  llm?: { model: string; calls: number; costUsd: number };
 }
 
 interface StateKey {
@@ -84,6 +94,14 @@ export async function runFix(config: ScanConfig, options: FixOptions): Promise<F
       (i) => options.rules === undefined || options.rules.includes(i.ruleId),
     );
     const site = new Site(config, browser, scan, workspace, settleMs);
+    if (options.drafter !== undefined) {
+      site.drafting = {
+        drafter: options.drafter,
+        maxCostUsd: options.maxCostUsd ?? 1,
+        costUsd: 0,
+        calls: 0,
+      };
+    }
     const outcomes: FixOutcome[] = [];
     for (const issue of issues) {
       log(`${issue.ruleId}: ${issue.occurrences[0]?.pageUrl ?? ""}`);
@@ -98,12 +116,19 @@ export async function runFix(config: ScanConfig, options: FixOptions): Promise<F
 
     if (!options.apply) {
       const patchDir = writePatches(options.stateDir, verified, workspace);
-      return { scan, outcomes, applied: false, files, patchDir };
+      return { scan, outcomes, applied: false, files, patchDir, ...llmSummary(site) };
     }
     const applied = await applyTogether(verified, site, workspace, log);
     if (applied) workspace.keepAll();
     else workspace.restoreAll();
-    return { scan, outcomes, applied, files: applied ? files : [], patchDir: null };
+    return {
+      scan,
+      outcomes,
+      applied,
+      files: applied ? files : [],
+      patchDir: null,
+      ...llmSummary(site),
+    };
   } finally {
     workspace.restoreAll();
     workspace.close();
@@ -123,6 +148,8 @@ class Site {
   readonly scan: ScanResult;
   readonly workspace: Workspace;
   readonly settleMs: number;
+  /** The drafter and its running spend, when drafting is on. */
+  drafting: Drafting | undefined;
 
   constructor(
     config: ScanConfig,
@@ -169,17 +196,18 @@ class Site {
     return capture;
   }
 
-  /** After an edit: capture again, waiting for a dev server while the issue is still there. */
+  /** After an edit: capture again, waiting for a dev server while the fix is not visible yet. */
   async after(
     key: StateKey,
     selectors: readonly string[],
-    loose: Set<string>,
+    before: StateCapture,
+    fixed: Readonly<Record<string, number>>,
   ): Promise<StateCapture> {
     let capture: StateCapture | undefined;
     for (let attempt = 0; attempt < (this.settleMs > 0 ? 6 : 1); attempt++) {
       if (this.settleMs > 0) await sleep(this.settleMs);
       capture = await captureState(this.browser, this.config, key.pageUrl, key.state, selectors);
-      if (!capture.findings.some((f) => loose.has(looseFingerprint(f)))) break;
+      if (!stillThere(before.findings, capture.findings, fixed)) break;
     }
     return capture as StateCapture;
   }
@@ -233,6 +261,9 @@ class Site {
 
 async function fixOne(issue: Issue, site: Site): Promise<FixOutcome> {
   const decision = triage(issue);
+  if (decision.kind === "needs-text" && site.drafting !== undefined && kindFor(issue.ruleId)) {
+    return draftOne(issue, site, site.drafting);
+  }
   if (decision.kind !== "codemod") return { issue, ...decision };
   const first = issue.occurrences[0] as Finding;
   const selector = first.target.length === 1 ? (first.target[0] ?? "") : "";
@@ -362,6 +393,8 @@ async function tryProposal(
   proposal: FixProposal,
   site: Site,
   first: Finding,
+  /** The fixed element's text after the fix, when the fix gives it one (a drafted name). */
+  newText?: string,
 ): Promise<Verdict> {
   const states = site.statesFor(issue);
   const befores = new Map<string, StateCapture>();
@@ -393,17 +426,18 @@ async function tryProposal(
   }
   try {
     const notes: string[] = [];
-    const target = {
-      loose: issue.looseFingerprint,
-      ruleId: issue.ruleId,
-      text: textOf(first.html),
-    };
+    const text = newText ?? textOf(first.html);
     for (const key of states) {
       const before = befores.get(keyOf(key)) as StateCapture;
+      const fixed = fixedIn(
+        issue.occurrences.filter((o) => o.pageUrl === key.pageUrl && o.state === key.state),
+      );
+      const target = { fixed, ruleId: issue.ruleId, text };
       const after = await site.after(
         key,
         regionSelectors(issue, proposal, key.pageUrl),
-        new Set([issue.looseFingerprint]),
+        before,
+        fixed,
       );
       const verdict = compareStates(
         before,
@@ -568,15 +602,18 @@ async function applyTogether(
     log(`could not apply them together: ${error instanceof Error ? error.message : String(error)}`);
     return false;
   }
-  const target = {
-    loose: fixes.map((f) => f.issue.looseFingerprint),
-    ruleId: "the fixed issues",
-    text: fixes.map((f) => textOf(f.issue.occurrences[0]?.html ?? "")),
-  };
+  const texts = fixes.map((f) => f.draft?.text ?? textOf(f.issue.occurrences[0]?.html ?? ""));
   for (const [k, key] of states) {
-    const after = await site.after(key, regions(key.pageUrl), new Set(target.loose));
+    const before = befores.get(k) as StateCapture;
+    const fixed = fixedIn(
+      fixes.flatMap((f) =>
+        f.issue.occurrences.filter((o) => o.pageUrl === key.pageUrl && o.state === key.state),
+      ),
+    );
+    const target = { fixed, ruleId: "the fixed issues", text: texts };
+    const after = await site.after(key, regions(key.pageUrl), before, fixed);
     const relayout = fixes.some((f) => f.proposal.relayout?.includes(key.state) ?? false);
-    const verdict = compareStates(befores.get(k) as StateCapture, after, target, allow, relayout);
+    const verdict = compareStates(before, after, target, allow, relayout);
     if (!verdict.ok) {
       log(
         `together they fail on ${shortState(key)} (${verdict.reasons.join("; ")}): nothing applied`,
@@ -585,4 +622,112 @@ async function applyTogether(
     }
   }
   return true;
+}
+
+interface Drafting {
+  drafter: TextDrafter;
+  maxCostUsd: number;
+  costUsd: number;
+  calls: number;
+}
+
+function llmSummary(site: Site): { llm?: { model: string; calls: number; costUsd: number } } {
+  const d = site.drafting;
+  return d === undefined
+    ? {}
+    : { llm: { model: d.drafter.model, calls: d.calls, costUsd: d.costUsd } };
+}
+
+/**
+ * An issue that needs words: find where the words go, ask the drafter once, check the draft,
+ * write it with a codemod and verify it like any fix. Every way out without a verified edit is an
+ * honest outcome with its reason; nothing is ever written that the verifier did not pass.
+ */
+async function draftOne(issue: Issue, site: Site, drafting: Drafting): Promise<FixOutcome> {
+  const kind = kindFor(issue.ruleId);
+  const host = issue.source?.host;
+  if (kind === null)
+    return { issue, kind: "needs-person", reason: `no drafting for ${issue.ruleId}` };
+  if (issue.source?.confidence !== "exact" || !host) {
+    return {
+      issue,
+      kind: "not-mapped",
+      reason: "the element's own source line is not known for certain",
+    };
+  }
+  const owners = issue.source.owners;
+  const first = issue.occurrences[0] as Finding;
+  const selector = first.target.length === 1 ? (first.target[0] ?? "") : "";
+  if (selector === "" || selector.includes(" >>> ")) {
+    return { issue, kind: "needs-person", reason: "the element is in an iframe or shadow DOM" };
+  }
+  const placement = namePlacement(host, owners, kind, (file) => site.workspace.read(file));
+  if ("reason" in placement) return { issue, kind: "needs-person", reason: placement.reason };
+  if (drafting.costUsd >= drafting.maxCostUsd) {
+    return {
+      issue,
+      kind: "needs-text",
+      reason: `the drafting budget (US$${drafting.maxCostUsd.toFixed(2)}) is used up`,
+    };
+  }
+
+  let request: Awaited<ReturnType<typeof collectContext>>;
+  try {
+    request = await withState(
+      site.browser,
+      site.config,
+      first.pageUrl,
+      first.state,
+      async (page) => {
+        const risk = await riskOf(page, selector);
+        if (risk !== null) throw new Error(`risk gate: ${risk}`);
+        const callSite = placement.where === "call-site" ? owners[0]?.at : undefined;
+        return collectContext(page, selector, first, kind, {
+          host,
+          ...(callSite === undefined ? {} : { callSite }),
+          read: (file) => site.workspace.read(file),
+        });
+      },
+    );
+  } catch (error) {
+    return {
+      issue,
+      kind: "needs-person",
+      reason: error instanceof Error ? error.message : String(error),
+    };
+  }
+
+  const result = await drafting.drafter.draft(request);
+  drafting.calls++;
+  drafting.costUsd += result.costUsd;
+  if (result.draft === undefined) {
+    return { issue, kind: "needs-text", reason: `no draft: ${result.failed ?? "unknown"}` };
+  }
+  const draft = result.draft;
+  const problem = rejectDraft(draft, request);
+  if (problem !== null) {
+    return { issue, kind: "needs-text", reason: `draft "${draft.text}" not used: ${problem}` };
+  }
+  if (draft.decorative) {
+    return {
+      issue,
+      kind: "needs-person",
+      reason: `the draft says the image is decorative (alt=""): ${draft.reason} A person must confirm that.`,
+    };
+  }
+  const summary = { alt: "Alt text", name: "Accessible name", label: "Label" }[kind];
+  const words = draft.text.trim();
+  const proposed = writeName(placement, words, `${summary} (draft, review the words)`);
+  if ("reason" in proposed) return { issue, kind: "needs-person", reason: proposed.reason };
+  const proposal = proposed.proposals[0] as FixProposal;
+  const verdict = await tryProposal(issue, proposal, site, first, words);
+  if (!verdict.ok) return { kind: "rejected", issue, proposal, reasons: verdict.reasons };
+  return {
+    kind: "verified",
+    issue,
+    proposal,
+    patch: patchOf(proposal.edits, site.workspace),
+    notes: verdict.notes,
+    draft: { text: words, reason: draft.reason, model: drafting.drafter.model },
+  };
 }

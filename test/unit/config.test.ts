@@ -20,6 +20,7 @@ describe("parseConfig", () => {
       maxTabStops: 200,
       source: {},
       fix: {},
+      llm: { maxCostUsd: 1 },
       exclude: DEFAULT_EXCLUDE,
     });
     expect(DEFAULT_EXCLUDE).toContain("logout");

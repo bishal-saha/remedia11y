@@ -123,6 +123,9 @@ interface FixCliOptions {
   allowDirty?: boolean;
   rule?: string[];
   lang?: string;
+  llm?: boolean;
+  llmModel?: string;
+  maxCost?: number;
   maxPages?: number;
   quiet?: boolean;
 }
@@ -135,7 +138,16 @@ async function fixCommand(url: string | undefined, options: FixCliOptions): Prom
   const log = options.quiet ? undefined : (message: string) => console.error(message);
   const { runFix } = await import("./fix/runner.ts");
   const { renderFixReport } = await import("./fix/report.ts");
+  let drafter: import("./llm/drafter.ts").TextDrafter | undefined;
+  if (options.llm) {
+    const { ClaudeDrafter } = await import("./llm/claude.ts");
+    const model = options.llmModel ?? config.llm.model;
+    drafter = new ClaudeDrafter(model === undefined ? {} : { model });
+  }
   const run = await runFix(config, {
+    ...(drafter === undefined
+      ? {}
+      : { drafter, maxCostUsd: options.maxCost ?? config.llm.maxCostUsd }),
     apply: options.apply ?? false,
     allowDirty: options.allowDirty ?? false,
     stateDir: dirname(DEFAULT_DB),
@@ -181,6 +193,9 @@ export function buildProgram(setExit: (code: number) => void): Command {
     .option("--allow-dirty", "also edit files with uncommitted changes")
     .option("--rule <ids...>", "only these rules (e.g. color-contrast r11y-keyboard)")
     .option("--lang <tag>", "language for html-has-lang (default: what most pages use)")
+    .option("--llm", "draft alt text, names and labels with Claude (needs an API key; costs money)")
+    .option("--llm-model <id>", "model for --llm (default: claude-opus-5-5)")
+    .option("--max-cost <usd>", "stop drafting after this many US$ (default: 1)", Number.parseFloat)
     .option("--max-pages <n>", "stop after this many pages", positiveInt)
     .option("-q, --quiet", "no progress lines on stderr")
     .action(async (url: string | undefined, options: FixCliOptions) => {

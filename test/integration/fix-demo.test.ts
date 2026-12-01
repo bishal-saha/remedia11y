@@ -15,7 +15,7 @@ import { Workspace } from "../../src/fix/edits.ts";
 import type { FixOutcome } from "../../src/fix/model.ts";
 import { captureState } from "../../src/fix/replay.ts";
 import { type FixRun, runFix } from "../../src/fix/runner.ts";
-import { compareStates } from "../../src/fix/verify.ts";
+import { compareStates, fixedIn } from "../../src/fix/verify.ts";
 import { looseFingerprint } from "../../src/group.ts";
 import { type StaticServer, serveStatic } from "../helpers/static-server.ts";
 
@@ -138,7 +138,7 @@ describe("the verifier stops a bad fix", () => {
       const verdict = compareStates(
         original,
         after,
-        { loose: looseFingerprint(issue), ruleId: "color-contrast", text: "" },
+        { fixed: fixedIn([issue]), ruleId: "color-contrast", text: "" },
         { pixels: "element", tree: "none" },
       );
       expect(verdict.ok).toBe(false);

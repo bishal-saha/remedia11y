@@ -26,6 +26,11 @@ export function renderFixReport(run: FixRun, apply: boolean): string {
     lines.push(`  ${(LABEL[o.kind] ?? o.kind).padEnd(16)} ${o.issue.ruleId.padEnd(24)} ${page}`);
     if (o.kind === "verified") {
       lines.push(`      ${o.proposal.description}`);
+      if (o.draft) {
+        lines.push(
+          `      ! drafted by ${o.draft.model}: review the words before shipping. ${o.draft.reason}`,
+        );
+      }
       for (const note of o.notes.slice(0, 3)) lines.push(`      · ${note}`);
     } else if (o.kind === "rejected") {
       for (const reason of o.reasons) lines.push(`      ✗ ${reason}`);
@@ -34,6 +39,11 @@ export function renderFixReport(run: FixRun, apply: boolean): string {
     }
   }
   lines.push("");
+  if (run.llm) {
+    lines.push(
+      `Drafting: ${run.llm.calls} call${run.llm.calls === 1 ? "" : "s"} to ${run.llm.model}, US$${run.llm.costUsd.toFixed(4)}.`,
+    );
+  }
   if (apply) {
     lines.push(
       run.applied

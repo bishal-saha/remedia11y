@@ -2,7 +2,8 @@
  * The verifier: compare one page state before and after a fix, and say whether the fix may stay.
  *
  * All four must hold:
- * 1. The issue is gone: no finding with its loose fingerprint is left in the state.
+ * 1. The issue is gone: its findings in the state drop by exactly the occurrences being fixed
+ *    (identity = rule + structural path, see findingKey).
  * 2. Nothing new: no other finding appears, and none becomes more frequent.
  * 3. The accessibility tree changed only as allowed: not at all, or (for "element") only in
  *    lines that name the fixed element (its text), e.g. `- generic: Save` → `- button "Save"`.
@@ -12,7 +13,7 @@
  */
 import pixelmatch from "pixelmatch";
 import { PNG } from "pngjs";
-import { looseFingerprint } from "../group.ts";
+import { normaliseSelector } from "../group.ts";
 import type { Finding } from "../model.ts";
 import type { Allowance } from "./model.ts";
 import type { Box, StateCapture } from "./replay.ts";
@@ -26,8 +27,12 @@ export interface Verdict {
 }
 
 export interface VerifyTarget {
-  /** Loose fingerprint(s) of the issue(s) being fixed. */
-  loose: string | readonly string[];
+  /**
+   * For this state: findingKey → how many of those findings the fix is meant to remove (the
+   * issue's occurrences here). Other findings with the same key (a copy of the markup on another
+   * line) are counted, not mistaken for the issue.
+   */
+  fixed: Readonly<Record<string, number>>;
   ruleId: string;
   /** The fixed elements' visible text (for the tree check). */
   text: string | readonly string[];
@@ -38,10 +43,39 @@ const list = (value: string | readonly string[]) =>
 
 const MARGIN = 3;
 
+/**
+ * A finding's identity for before/after comparison: its rule and structural path (positions
+ * stripped). Not the markup: a fix that adds aria-label to an element must not make that element's
+ * other, unchanged problems look new.
+ */
+export function findingKey(f: Finding): string {
+  return `${f.ruleId}|${f.ancestry.map(normaliseSelector).join(" >>> ")}`;
+}
+
+/** How many occurrences of `issue` each state holds, keyed for VerifyTarget.fixed. */
+export function fixedIn(occurrences: readonly Finding[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const o of occurrences) out[findingKey(o)] = (out[findingKey(o)] ?? 0) + 1;
+  return out;
+}
+
+/** The fix has not (yet) removed what it should: some fixed key is above its expected count. */
+export function stillThere(
+  before: readonly Finding[],
+  after: readonly Finding[],
+  fixed: Readonly<Record<string, number>>,
+): boolean {
+  const was = counts(before);
+  const now = counts(after);
+  return Object.entries(fixed).some(
+    ([key, n]) => (now.get(key)?.n ?? 0) > Math.max(0, (was.get(key)?.n ?? 0) - n),
+  );
+}
+
 function counts(findings: readonly Finding[]): Map<string, { n: number; label: string }> {
   const out = new Map<string, { n: number; label: string }>();
   for (const f of findings) {
-    const key = looseFingerprint(f);
+    const key = findingKey(f);
     const entry = out.get(key);
     if (entry) entry.n++;
     else out.set(key, { n: 1, label: `${f.ruleId} on ${f.target.join(" ")}` });
@@ -107,12 +141,11 @@ export function compareStates(
   // 1 and 2: findings.
   const was = counts(before.findings);
   const now = counts(after.findings);
-  const fixing = new Set(list(target.loose));
-  if ([...fixing].some((loose) => now.has(loose))) {
+  if (stillThere(before.findings, after.findings, target.fixed)) {
     reasons.push(`the issue is still there (${target.ruleId})`);
   }
   for (const [key, { n, label }] of now) {
-    if (fixing.has(key)) continue;
+    if ((target.fixed[key] ?? 0) > 0) continue;
     const old = was.get(key)?.n ?? 0;
     if (n > old) reasons.push(`new problem: ${label}${old > 0 ? ` (${old} → ${n})` : ""}`);
   }

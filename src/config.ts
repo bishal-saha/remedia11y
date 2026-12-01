@@ -91,6 +91,15 @@ export const ScanConfigSchema = z.strictObject({
       settleMs: z.int().min(0).max(60_000).optional(),
     })
     .default({}),
+  /** Drafting words with a model (phase 5, `fix --llm`). */
+  llm: z
+    .strictObject({
+      /** Model id (default: claude-opus-5-5). */
+      model: z.string().min(1).optional(),
+      /** Stop drafting once this much has been spent in one run (US$). */
+      maxCostUsd: z.number().min(0).max(100).default(1),
+    })
+    .default({ maxCostUsd: 1 }),
   /** Most Tab presses per page state in the keyboard walk. */
   maxTabStops: z.int().min(1).max(2_000).default(200),
   /** URLs containing any of these substrings are not crawled (replaces DEFAULT_EXCLUDE). */

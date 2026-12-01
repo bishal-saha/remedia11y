@@ -1,8 +1,7 @@
 import { PNG } from "pngjs";
 import { describe, expect, it } from "vitest";
 import type { StateCapture } from "../../src/fix/replay.ts";
-import { compareStates, lineDiff, pixelChanges } from "../../src/fix/verify.ts";
-import { looseFingerprint } from "../../src/group.ts";
+import { compareStates, fixedIn, lineDiff, pixelChanges } from "../../src/fix/verify.ts";
 import type { Finding } from "../../src/model.ts";
 
 /** A 40×20 white PNG with optional black rectangles [x, y, w, h]. */
@@ -42,7 +41,7 @@ const before: StateCapture = {
   shot: shot([2, 2, 6, 6]),
   boxes: [{ x: 2, y: 2, width: 6, height: 6 }],
 };
-const target = { loose: looseFingerprint(wishlist), ruleId: "r11y-keyboard", text: "Save" };
+const target = { fixed: fixedIn([wishlist]), ruleId: "r11y-keyboard", text: "Save" };
 const element = { pixels: "element", tree: "element" } as const;
 
 describe("compareStates", () => {
@@ -111,7 +110,7 @@ describe("tree check (review p4-s10)", () => {
     shot: shot(),
     boxes: [],
   };
-  const t = { loose: looseFingerprint(add), ruleId: "r11y-keyboard", text: "Add" };
+  const t = { fixed: fixedIn([add]), ruleId: "r11y-keyboard", text: "Add" };
 
   it("does not accept a line that merely contains the text", () => {
     const after: StateCapture = {
@@ -140,7 +139,7 @@ describe("name allowance (phase 5)", () => {
     shot: shot(),
     boxes: [],
   };
-  const t = { loose: looseFingerprint(img), ruleId: "image-alt", text: "Brown leather boot" };
+  const t = { fixed: fixedIn([img]), ruleId: "image-alt", text: "Brown leather boot" };
   const named = { pixels: "none", tree: "name" } as const;
 
   it("accepts exactly: the element gained the drafted name", () => {
@@ -159,5 +158,69 @@ describe("name allowance (phase 5)", () => {
       aria: '- img "Brown leather boot"\n- link "Brown leather boot":\n  - /url: cart.html',
     };
     expect(compareStates(base, after, t, named).ok).toBe(false);
+  });
+});
+
+describe("counting by rule and path (phase 5)", () => {
+  const link = (page: string) => ({
+    ...finding("link-name", "footer > a", '<a class="social">'),
+    pageUrl: page,
+  });
+  const empty = { pixels: "none", tree: "none" } as const;
+
+  it("a copy of the same markup elsewhere in the state is not the issue", () => {
+    // Two identical footer links in one state; the fix removes one of them.
+    const before: StateCapture = {
+      findings: [link("a"), link("a")],
+      aria: "",
+      shot: shot(),
+      boxes: [],
+    };
+    const after: StateCapture = { ...before, findings: [link("a")] };
+    expect(
+      compareStates(
+        before,
+        after,
+        { fixed: fixedIn([link("a")]), ruleId: "link-name", text: "" },
+        empty,
+      ).ok,
+    ).toBe(true);
+    // Both still there: the fix did not work.
+    expect(
+      compareStates(
+        before,
+        before,
+        { fixed: fixedIn([link("a")]), ruleId: "link-name", text: "" },
+        empty,
+      ).reasons,
+    ).toEqual(["the issue is still there (link-name)"]);
+  });
+
+  it("an element's other problems keep their identity when the fix changes its markup", () => {
+    const trap = finding("r11y-no-keyboard-trap", "input", '<input id="qty">');
+    const label = finding("label", "input", '<input id="qty">');
+    const before: StateCapture = { findings: [trap, label], aria: "", shot: shot(), boxes: [] };
+    // aria-label added: the trap finding's markup changed, but it is the same trap.
+    const after: StateCapture = {
+      ...before,
+      findings: [{ ...trap, html: '<input id="qty" aria-label="Quantity">' }],
+    };
+    expect(
+      compareStates(before, after, { fixed: fixedIn([label]), ruleId: "label", text: "" }, empty)
+        .ok,
+    ).toBe(true);
+  });
+
+  it("a fix that changes the markup but leaves the problem is not a fix", () => {
+    const label = finding("label", "input", '<input id="qty">');
+    const before: StateCapture = { findings: [label], aria: "", shot: shot(), boxes: [] };
+    const after: StateCapture = {
+      ...before,
+      findings: [{ ...label, html: '<input id="qty" aria-label="">' }],
+    };
+    expect(
+      compareStates(before, after, { fixed: fixedIn([label]), ruleId: "label", text: "" }, empty)
+        .ok,
+    ).toBe(false);
   });
 });
