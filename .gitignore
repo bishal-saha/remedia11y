@@ -5,3 +5,4 @@ coverage/
 *.db
 *.tsbuildinfo
 test-results/
+benchmarks/out/

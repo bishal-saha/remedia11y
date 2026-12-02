@@ -1,0 +1,26 @@
+{
+  "comment": "Apps tools/benchmark.ts measures. serve.static serves a folder; serve.command starts a dev server (argv, no shell) in cwd on port. labels = hand-labelled expected locations (optional). Paths are relative to the repository root.",
+  "apps": [
+    {
+      "name": "kestrel",
+      "about": "Kestrel Outfitters demo shop, static HTML, 27 seeded issues",
+      "serve": { "static": "demo/kestrel-shop" },
+      "config": "demo/kestrel-shop/remedia11y.config.json",
+      "labels": "demo/kestrel-shop/expected-locations.json"
+    },
+    {
+      "name": "next-shop",
+      "about": "Next 16 (Turbopack) + React 19 fixture, Server and Client Components",
+      "serve": { "command": ["node_modules/.bin/next", "dev", "--port", "4310"], "cwd": "fixtures/next-shop", "port": 4310 },
+      "source": "fixtures/next-shop",
+      "labels": "fixtures/next-shop/expected-locations.json"
+    },
+    {
+      "name": "vite-shop",
+      "about": "Vite + React 19 fixture",
+      "serve": { "command": ["node_modules/.bin/vite", "--port", "4320", "--strictPort"], "cwd": "fixtures/vite-shop", "port": 4320 },
+      "source": "fixtures/vite-shop",
+      "labels": "fixtures/vite-shop/expected-locations.json"
+    }
+  ]
+}
