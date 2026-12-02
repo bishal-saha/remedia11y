@@ -23,7 +23,7 @@ export interface AppResult {
   seconds: number;
   findings: number;
   issues: number;
-  /** Findings with any source mapping, by confidence. */
+  /** Findings mapped with a confidence remedia11y edits (exact or call-site). */
   mapped: number;
   byConfidence: Record<string, number>;
   /** Only when the app has hand-labelled expected locations. */
@@ -70,7 +70,8 @@ export function mappingCounts(findings: readonly Finding[]): {
   for (const f of findings) {
     const c = f.source?.confidence ?? "none";
     byConfidence[c] = (byConfidence[c] ?? 0) + 1;
-    if (f.source !== undefined) mapped++;
+    // Heuristic guesses are never edited, so they do not count as mapped.
+    if (c === "exact" || c === "call-site") mapped++;
   }
   return { mapped, byConfidence };
 }
@@ -150,31 +151,33 @@ export function totals(results: readonly AppResult[]): AppResult {
 
 export function renderResults(
   results: readonly AppResult[],
-  meta: { version: string; date: string; llm: boolean },
+  meta: { version: string; date: string; llm: boolean; run?: string },
 ): string {
   const rows = results.length > 1 ? [...results, totals(results)] : [...results];
   const line = (cells: string[]) => `| ${cells.join(" | ")} |`;
   const out = [
-    `Measured by \`tools/benchmark.ts\` with remedia11y ${meta.version} on ${meta.date}. Every number below comes from that run.`,
+    `Measured by \`tools/benchmark.ts\` with remedia11y ${meta.version} on ${meta.date}${meta.run === undefined ? "" : ` (run ${meta.run})`}. Every number below comes from that run.`,
     "",
     "**Scan and mapping**",
     "",
-    line(["App", "Pages / states", "Findings", "Issues", "Mapped", "Right line (labelled)", "Wrong exact", "Edit location offered"]),
-    line(["---", "---", "---", "---", "---", "---", "---", "---"]),
+    line(["App", "Pages / states", "Findings", "Issues", "Mapped (exact / call-site / heuristic / none)", "Labelled issues missed", "Unexpected findings", "Right line (labelled)", "Wrong exact", "Edit location offered"]),
+    line(["---", "---", "---", "---", "---", "---", "---", "---", "---", "---"]),
     ...rows.map((r) =>
       line([
         r.app === "all" ? "**all**" : r.app,
         `${r.pages} / ${r.states}${r.complete ? "" : " (incomplete)"}`,
         String(r.findings),
         String(r.issues),
-        rate({ part: r.mapped, whole: r.findings }),
+        `${rate({ part: r.mapped, whole: r.findings })} (${["exact", "call-site", "heuristic", "none"].map((c) => r.byConfidence[c] ?? 0).join(" / ")})`,
+        r.labels === null ? "–" : String(r.labels.missing.length),
+        r.labels === null ? "–" : String(r.labels.unexpected.length),
         rate(r.labels === null ? null : { part: r.labels.hostCorrect, whole: r.labels.hostChecked }),
         r.labels === null ? "–" : String(r.labels.wrongExact),
         rate(r.labels === null ? null : { part: r.labels.editFound, whole: r.labels.findings }),
       ]),
     ),
     "",
-    "**Fixes** (dry run: every fix verified in the browser, then undone)",
+    "**Fixes** (dry run: each fix verified on its own in the browser, then undone)",
     "",
     line(["App", "Verified", "Rejected", "Needs text", "Needs a person", "Not mapped", "Verified of proposed", "Verified of all issues", ...(meta.llm ? ["LLM share"] : [])]),
     line(["---", "---", "---", "---", "---", "---", "---", "---", ...(meta.llm ? ["---"] : [])]),
@@ -197,7 +200,8 @@ export function renderResults(
       }),
     "",
     "- *Verified of proposed*: of the fixes remedia11y tried, how many passed verification. *Verified of all issues*: how much of the work it takes off a person.",
-    "- *Right line* and *edit location* use hand-labelled answers; *wrong exact* counts mappings marked exact that point at the wrong line (it must be 0: fixes are written there).",
+    "- *Mapped* counts only exact and call-site mappings (the ones fixes are written at); heuristic guesses are shown but never edited.",
+    "- *Labelled issues missed* and *unexpected findings* compare the scan with the hand-labelled answers; *right line* is the element's own line, of labelled findings whose element is in the project; *wrong exact* counts mappings marked exact that point at the wrong line (it must be 0: fixes are written there).",
     meta.llm
       ? "- *LLM share*: verified fixes whose words were drafted by a model; every one of them still needs a person to check the words."
       : "- Drafted words (alt text, names, labels) were not measured: no API key was used, so those issues count as *needs text*.",

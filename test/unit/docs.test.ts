@@ -8,7 +8,9 @@ import { cliReference } from "../../tools/gen-docs.ts";
 function keys(schema: unknown, prefix = ""): string[] {
   const shape = (schema as { shape?: Record<string, unknown> }).shape;
   if (shape === undefined) {
-    const inner = (schema as { def?: { innerType?: unknown } }).def?.innerType;
+    const def = (schema as { def?: { innerType?: unknown; element?: unknown } }).def;
+    // Defaults and optionals wrap the real schema; arrays document their element's keys.
+    const inner = def?.innerType ?? def?.element;
     return inner === undefined ? [] : keys(inner, prefix);
   }
   return Object.entries(shape).flatMap(([key, value]) => {

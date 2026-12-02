@@ -91,15 +91,20 @@ export function focusVisibleSelector(decl: CssDeclaration, text: string): Codemo
     return { reason: "the rule is nested or could not be read: a person should edit it" };
   const close = rule.bodyEnd;
   const mouseOnly = selectors.map((s) => s.replace(PLAIN_FOCUS, ":focus:not(:focus-visible)"));
-  const edits: TextEdit[] = [
-    { file: decl.file, start, end, text: "" },
-    {
-      file: decl.file,
-      start: close + 1,
-      end: close + 1,
-      text: `\n${mouseOnly.join(", ")} { ${decl.name}: ${decl.value.trim()}; }`,
-    },
-  ];
+  const replacement = `${mouseOnly.join(", ")} { ${decl.name}: ${decl.value.trim()}; }`;
+  // Without the outline the rule may be empty: then replace the whole rule rather than leave
+  // "a:focus { }" behind.
+  const rest = (text.slice(rule.bodyStart, start) + text.slice(end, close)).replace(
+    /\/\*[\s\S]*?\*\//g,
+    "",
+  );
+  const edits: TextEdit[] =
+    rest.trim() === ""
+      ? [{ file: decl.file, start: rule.start, end: close + 1, text: replacement }]
+      : [
+          { file: decl.file, start, end, text: "" },
+          { file: decl.file, start: close + 1, end: close + 1, text: `\n${replacement}` },
+        ];
   return {
     proposals: [
       {

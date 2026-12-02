@@ -62,7 +62,7 @@ describe("benchmark metrics", () => {
     const f = (confidence?: "exact" | "heuristic") =>
       ({ source: confidence === undefined ? undefined : { confidence } }) as unknown as Finding;
     expect(mappingCounts([f("exact"), f("exact"), f("heuristic"), f()])).toEqual({
-      mapped: 3,
+      mapped: 2, // heuristic guesses are never edited, so not "mapped"
       byConfidence: { exact: 2, heuristic: 1, none: 1 },
     });
   });
@@ -97,7 +97,7 @@ describe("benchmark metrics", () => {
       llm: false,
     });
     expect(md).toContain(
-      "| **all** | 4 / 10 | 20 | 12 | 16/20 (80 %) | 16/16 (100 %) | 0 | 18/20 (90 %) |",
+      "| **all** | 4 / 10 | 20 | 12 | 16/20 (80 %) (16 / 0 / 0 / 4) | 0 | 0 | 16/16 (100 %) | 0 | 18/20 (90 %) |",
     );
     expect(md).toContain("| a | 2 | 1 | 1 | 2 | 0 | 2/3 (67 %) | 2/6 (33 %) |");
     expect(md).not.toMatch(/\| b \| 2 \| 1 \|/);

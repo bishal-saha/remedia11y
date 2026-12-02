@@ -19,8 +19,10 @@ remedia11y clicks things in your site and edits your code. These are the rules i
   backups, and refuses a backup manifest that points outside the project).
 - Files with uncommitted changes are not edited unless you pass `--allow-dirty`.
 - Only `exact` and `call-site` mappings are edited; composite widgets go to a person.
-- `--llm` sends Claude only the element's markup (without live `value`s), a screenshot of it,
-  nearby text, the URL path and about 12 source lines; it is capped by `--max-cost`.
+- `--llm` sends Claude only: the element's markup (without live `value`s), a screenshot of it
+  (none above 2000 px), the nearest heading and its parent's text, the page title, the page URL
+  without its query string, and up to 25 source lines around the element plus up to 25 around
+  the component's call site. Spend is capped by `--max-cost`.
 
 ## Pull requests and CI
 

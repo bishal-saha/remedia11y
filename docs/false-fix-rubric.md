@@ -1,8 +1,10 @@
 # False-fix rubric
 
-remedia11y keeps a fix only when the browser proves it: the issue is gone in every page state the
-scan reached, no other check reports anything new, the accessibility tree changes only for the
-fixed element, and nothing moves on screen outside it. That proof cannot tell whether the fix is
+remedia11y keeps a fix only when the browser proves it, in the issue's own page states and the
+default state of every scanned page: the issue is gone, no other check reports anything new, the
+accessibility tree changes only for the fixed element, and nothing moves on screen outside it.
+The benchmark is a dry run, so each fix is verified on its own; `fix --apply` also checks them all
+together. That proof cannot tell whether the fix is
 **right**. This rubric is how a person decides, so the false-fix rate can be published honestly.
 
 ## How to grade

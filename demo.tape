@@ -23,7 +23,7 @@ Type "node src/cli.ts fix --config demo/kestrel-shop/remedia11y.config.json -q |
 Sleep 240s
 
 Type "clear" Enter
-Type "# 3. One pull request per verified fix, with before/after pictures (dry run)" Enter
+Type "# 3. Each verified fix comes with its pull request text and before/after pictures" Enter
 Type "cat .remedia11y/fixes/01-color-contrast/body.md | head -30" Enter
 Sleep 6s
 

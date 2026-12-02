@@ -30,15 +30,16 @@ names the remedia11y fix the step depends on.
 | A3 | List headings (NVDA: H; VoiceOver: rotor, Headings) | "Gear for long days outside", level 1 | — |
 | A4 | Read the hero image | Without `--llm`: still announced without a name (known, needs text). With `--llm`: a description of the image | drafted alt text |
 | A5 | Read the promo text | "Free returns on every order…" (contrast is visual: check it is now readable on screen) | contrast-color |
-| A6 | Tab to the Menu button, press Enter, then Escape | "Menu, button, collapsed", then "expanded"; the menu items are reachable | — |
+| A6 | Tab to the Menu button and press Enter, then Enter again | "Menu, button, collapsed", then "expanded" with the menu items reachable, then collapsed again (the demo does not close the menu with Escape; do not test that) | — |
 
 ### B. Product page (`/product.html`)
 
 | # | Do | Expected | Fixed by |
 |---|---|---|---|
 | B1 | Tab through the page | Every control is reached; each shows a **visible focus outline** (watch the screen) | focus-visible-selector |
-| B2 | Reach "Add to cart" | Known: the keyboard fix for this fake button was rejected by the verifier (it changed the layout), so it is still not reachable with Tab. Record what you hear in browse mode | (rejected) |
-| B3 | Open the size guide dialog | The dialog is announced with its name; focus moves into it; Escape closes it and focus returns | — |
+| B2 | Tab past "Add to cart" to "Add to wishlist" | Known: "Add to wishlist" is a `div` that only reacts to clicks; its keyboard fix was rejected by the verifier (it changed the layout), so Tab still skips it. Record what you hear when you reach it in browse mode | (rejected) |
+| B3 | Open "Size guide" (Enter on the summary) | "Size guide, collapsed", then "expanded"; the size chart image follows | — |
+| B3b | Press "Join the newsletter" | The dialog "Newsletter" is announced and focus moves to its e-mail field. Known: the field has no label (needs text), the dialog does not close with Escape and focus does not return to the button after Close; record what you hear | — |
 | B4 | Read the product photo and the size chart image | Without `--llm`: known, no name. With `--llm`: descriptions that are **true** for the pictures | drafted alt text |
 
 ### C. Category page (`/category.html`) at 320 px wide (or 400 % zoom)
@@ -84,6 +85,7 @@ remedia11y reported as still open).
 | B1 | | | |
 | B2 | | | |
 | B3 | | | |
+| B3b | | | |
 | B4 | | | |
 | C1 | | | |
 | C2 | | | |

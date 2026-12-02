@@ -62,9 +62,22 @@ describe("focusVisibleSelector", () => {
       ),
     );
   });
-  it("handles selector lists and a last declaration without ';'", () => {
-    expect(apply(focusVisibleSelector(decl("a:focus, button:focus", "outline"), CSS))).toContain(
-      "a:focus, button:focus { }\na:focus:not(:focus-visible), button:focus:not(:focus-visible) { outline: 0; }",
+  it("handles selector lists and replaces a rule left empty (no empty rule behind)", () => {
+    const out = apply(focusVisibleSelector(decl("a:focus, button:focus", "outline"), CSS));
+    expect(out).toContain(
+      "a:focus:not(:focus-visible), button:focus:not(:focus-visible) { outline: 0; }",
+    );
+    expect(out).not.toMatch(/a:focus, button:focus \{/);
+    expect(out).not.toMatch(/\{\s*\}/);
+  });
+  it("a rule holding only the outline and a comment is replaced too", () => {
+    const css = ".buy:focus { /* no ring */ outline: none; }\n";
+    const found = findInRule(css, "s.css", ".buy:focus", "outline");
+    if (!("found" in found)) throw new Error(found.reason);
+    const result = focusVisibleSelector(found.found, css);
+    if ("reason" in result) throw new Error(result.reason);
+    expect(applyEdits(css, result.proposals[0]?.edits ?? [])).toBe(
+      ".buy:focus:not(:focus-visible) { outline: none; }\n",
     );
   });
   it("leaves :focus-visible rules and real rings alone", () => {

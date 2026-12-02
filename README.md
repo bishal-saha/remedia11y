@@ -293,9 +293,10 @@ remedia11y report --standard en301549-v4 --format html --out docs/a11y
 
 Every number about remedia11y comes from a script, `node tools/benchmark.ts`, run on the apps in
 `benchmarks/apps.json`: the Kestrel demo and the Next 16 and Vite + React 19 fixtures, each with
-hand-labelled answers for where every issue should map. It measures issues found, mapping by
-method and confidence, the right-line and wrong-exact counts, and fixes verified of those proposed
-and of all issues. Whether a verified fix is actually right is graded by a person with the
+hand-labelled answers for where every issue should map. It measures issues found, labelled issues
+missed, mappings by confidence (only exact and call-site ones count as mapped), the right-line and
+wrong-exact counts, and fixes verified of those proposed and of all issues (each fix verified on
+its own, as in a dry run). Whether a verified fix is actually right is graded by a person with the
 [false-fix rubric](docs/false-fix-rubric.md); that gives the **false-fix rate**.
 
 <!-- benchmark:start -->
@@ -339,8 +340,8 @@ remedia11y builds on axe-core and borrows ideas from the tools below. Checked 20
 |---|---|---|
 | [axe-core](https://github.com/dequelabs/axe-core) / axe DevTools | The rule engine most tools (including this one) use; very few false positives | remedia11y runs it, adds keyboard, focus and reflow checks, maps to source and fixes |
 | [Lighthouse](https://github.com/GoogleChrome/lighthouse), [Pa11y](https://github.com/pa11y/pa11y) | Quick page audits and CI checks | they report; remedia11y also maps, fixes and verifies |
-| [GitHub accessibility scanner](https://github.com/github/accessibility-scanner) + Copilot | Free Action: scans, files issues, Copilot opens PRs | it checks after the PR (a later scan); remedia11y proves each fix before the PR exists, and finds the source line deterministically |
-| [Marlo](https://github.com/KarthikSubramanian07/Marlo) | Several engines with published precision on the W3C ACT corpus; codemods behind an accuracy gate | similar spirit; remedia11y adds React 19 / Next 16 call-site mapping and a person-graded false-fix rate |
+| [GitHub accessibility scanner](https://github.com/github/accessibility-scanner) + Copilot | Free Action: scans, files issues, Copilot opens PRs | it checks after the PR (a later scan); remedia11y proves each fix before the PR exists, and maps to source without a model (exact and call-site mappings from the dev loader and React's debug data; anything else is marked as a guess and never edited) |
+| [Marlo](https://github.com/KarthikSubramanian07/Marlo) | Several engines with published precision on the W3C ACT corpus; codemods behind an accuracy gate | similar spirit; remedia11y adds React 19 / Next 16 call-site mapping, and a rubric for a person-graded false-fix rate (to be published with the benchmark) |
 | [kerbcut](https://github.com/afkzonagroup/kerbcut) | EAA documents: Annex V information and statements in every EU language (AGPL) | remedia11y's reports are a register and conformance skeletons only; no code is shared (licence) |
 | Deque axe MCP server, [accessibility-agents](https://github.com/Community-Access/accessibility-agents) | Accessibility checks inside coding agents | remedia11y is a deterministic pipeline; a model only drafts words, and every edit is verified |
 
