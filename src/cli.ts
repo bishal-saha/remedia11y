@@ -368,7 +368,9 @@ async function reportCommand(options: ReportCliOptions): Promise<number> {
 export function buildProgram(setExit: (code: number) => void): Command {
   const program = new Command()
     .name("remedia11y")
-    .description("Find WCAG 2.2 issues in a running web app and track them in an issue register.")
+    .description(
+      "Find WCAG 2.2 issues in a running web app, map them to source, fix them with verified pull requests, and report on them.",
+    )
     .version(VERSION)
     .exitOverride()
     .configureOutput({ writeErr: (text) => process.stderr.write(text) });
