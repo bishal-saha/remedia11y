@@ -307,6 +307,64 @@ async function prCommand(options: PrCliOptions): Promise<number> {
   return run.results.some((r) => r.status === "skipped") ? EXIT.issues : EXIT.clean;
 }
 
+interface ReportCliOptions {
+  db: string;
+  site?: string;
+  standard?: string[];
+  format?: string[];
+  out: string;
+  config?: string;
+}
+
+async function reportCommand(options: ReportCliOptions): Promise<number> {
+  const { writeReports, FORMATS, ALL_STANDARDS } = await import("./compliance/write.ts");
+  const { isStandardId, STANDARDS } = await import("./compliance/standards.ts");
+  if (!existsSync(options.db)) {
+    console.error(`no register at ${options.db}; run "remedia11y scan" first`);
+    return EXIT.error;
+  }
+  const standards = options.standard ?? [...ALL_STANDARDS];
+  const bad = standards.filter((s) => !isStandardId(s));
+  if (bad.length > 0) {
+    console.error(`unknown standard ${bad.join(", ")}; use: ${Object.keys(STANDARDS).join(", ")}`);
+    return EXIT.error;
+  }
+  const formats = options.format ?? [...FORMATS];
+  const badFormat = formats.filter((f) => !(FORMATS as readonly string[]).includes(f));
+  if (badFormat.length > 0) {
+    console.error(`unknown format ${badFormat.join(", ")}; use: ${FORMATS.join(", ")}`);
+    return EXIT.error;
+  }
+  // The config only tells which of remedia11y's own checks were switched off.
+  const configPath = options.config ?? (existsSync(DEFAULT_CONFIG) ? DEFAULT_CONFIG : undefined);
+  const checks = configPath === undefined ? undefined : loadConfig(configPath, {}).checks;
+  const register = new Register(options.db);
+  try {
+    const written = writeReports(register, {
+      outDir: options.out,
+      ...(options.site === undefined ? {} : { site: options.site }),
+      standards: standards as import("./compliance/standards.ts").StandardId[],
+      formats: formats as import("./compliance/write.ts").Format[],
+      ...(checks === undefined ? {} : { checks }),
+    });
+    const lines = [
+      `Reports for ${written.site} in ${options.out}/: ${written.files.join(", ")}`,
+      `${plural(written.openIssues, "open issue")}.`,
+      ...written.summary.map(
+        (s) =>
+          `${STANDARDS[s.standard].short}: ${s.fails} failing, ${s.noFailures} tested without failures, ${s.notTested} not tested; every criterion needs manual review.`,
+      ),
+      ...(written.complete
+        ? []
+        : ["warning: the latest scan was incomplete (stated in every document)."]),
+    ];
+    process.stdout.write(`${lines.map(printable).join("\n")}\n`);
+    return EXIT.clean;
+  } finally {
+    register.close();
+  }
+}
+
 export function buildProgram(setExit: (code: number) => void): Command {
   const program = new Command()
     .name("remedia11y")
@@ -421,6 +479,24 @@ export function buildProgram(setExit: (code: number) => void): Command {
     });
 
   program
+    .command("report")
+    .description(
+      "issue register report and conformance report skeletons (WCAG 2.2, EN 301 549) from the register",
+    )
+    .option("--db <file>", "issue register file", DEFAULT_DB)
+    .option("--site <url>", "the site to report on (needed when the register has several)")
+    .option("--standard <ids...>", "wcag22, en301549-v4, en301549-v3 (default: all three)")
+    .option("--format <formats...>", "md, html, json (default: all three)")
+    .option("--out <dir>", "folder to write the documents to", "remedia11y-report")
+    .option(
+      "-c, --config <file>",
+      `config file, for the checks switched off (default: ${DEFAULT_CONFIG} if present)`,
+    )
+    .action(async (options: ReportCliOptions) => {
+      setExit(await reportCommand(options));
+    });
+
+  program
     .command("init")
     .description("show how to set up source mapping for a project (changes nothing)")
     .argument("[dir]", "the project folder", ".")
@@ -465,6 +541,7 @@ export async function main(argv: readonly string[]): Promise<number> {
         "GitHubSetupError",
         "BundleError",
         "ForgeError",
+        "ReportError",
       ].includes((error as Error)?.name);
     console.error(known ? (error as Error).message : `error: ${String(error)}`);
     return EXIT.error;

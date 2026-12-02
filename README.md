@@ -3,11 +3,12 @@
 Finds accessibility (WCAG 2.2) issues in a running web app, traces each one to the source code that
 produced it, proposes a verified fix and opens a pull request. No overlays, no compliance claims.
 
-**Status:** phase 6 of 8. What works today: scanning, interactive states, axe plus five checks
+**Status:** phase 7 of 8. What works today: scanning, interactive states, axe plus five checks
 of remedia11y's own, the issue register, mapping every finding to the source line that renders
 it, **verified fixes** for the mechanical rules, **drafted words** checked the same way, **one pull
 request per verified fix** with its evidence, and a **CI check** against a committed baseline (also
-as a GitHub Action). Compliance outputs and published benchmarks come in phases 7 and 8.
+as a GitHub Action), and **compliance outputs**: an issue register report and conformance report
+skeletons for WCAG 2.2 and EN 301 549. Published benchmarks come in phase 8.
 
 ## What it does
 
@@ -243,6 +244,39 @@ steps:
 Inputs: `url`, `start`, `config`, `baseline`, `comment` (default `true`), `working-directory`,
 `node-version`. Output `result`: `pass`, `fail`, `incomplete` or `error`. `examples/workflows/accessibility-fix.yml`
 runs `fix` and `pr --push` by hand (workflow_dispatch).
+
+## Compliance outputs: `remedia11y report`
+
+```bash
+remedia11y scan https://staging.example.com/
+remedia11y report                      # into remedia11y-report/: Markdown, HTML and JSON
+remedia11y report --standard en301549-v4 --format html --out docs/a11y
+```
+
+- **Issue register report**: every open issue with its WCAG criterion, its **EN 301 549 V4.1.1
+  and V3.2.1 clauses**, impact, where to fix it, pages, status, first seen and its pull request.
+- **Conformance report skeletons** for **WCAG 2.2 AA**, **EN 301 549 V4.1.1** and **V3.2.1**
+  (clause 9, web): every criterion listed with one of three automated results, and an empty
+  "conclusion" column for a person:
+
+  | Automated result | Meaning |
+  |---|---|
+  | Fails (automated) | open issues map to it; a person decides "does not support" or "partially supports" |
+  | No failures found by automated checks | rules that test part of it ran and found nothing; manual review required |
+  | Not tested by automation | no rule exists; manual review required |
+
+  remedia11y never marks a criterion as supported, passed or compliant. On the Kestrel demo, 25
+  of WCAG 2.2's 55 A/AA criteria have any automated rule at all; the other 30 are manual by nature.
+- The criteria come from W3C's machine-readable WCAG 2.2 (`tools/gen-criteria.ts`); the EN 301 549
+  clause numbers, including the "Void" ones (9.4.1.1 Parsing in V4.1.1), are checked in a test
+  against the clause lists of the two ETSI documents. Clauses outside 9 (documentation, video,
+  software…) are listed as not covered.
+- Legal status, stated in the documents: V3.2.1 is the edition referenced under the Web
+  Accessibility Directive; V4.1.1 (WCAG 2.2, Sep 2026) was not yet cited in the Official Journal
+  under the European Accessibility Act when this was written. remedia11y never claims a
+  "presumption of conformity".
+- The HTML is self-contained (no scripts, no external requests), works in light and dark mode and
+  in print, and passes remedia11y's own scan with 0 issues (tested).
 
 ## Quick start
 
