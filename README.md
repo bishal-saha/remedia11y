@@ -289,6 +289,20 @@ remedia11y report --standard en301549-v4 --format html --out docs/a11y
 - The HTML is self-contained (no scripts, no external requests), works in light and dark mode and
   in print, and passes remedia11y's own scan with 0 issues (tested).
 
+## Measured, not claimed: benchmarks
+
+Every number about remedia11y comes from a script, `node tools/benchmark.ts`, run on the apps in
+`benchmarks/apps.json`: the Kestrel demo and the Next 16 and Vite + React 19 fixtures, each with
+hand-labelled answers for where every issue should map. It measures issues found, mapping by
+method and confidence, the right-line and wrong-exact counts, and fixes verified of those proposed
+and of all issues. Whether a verified fix is actually right is graded by a person with the
+[false-fix rubric](docs/false-fix-rubric.md); that gives the **false-fix rate**.
+
+<!-- benchmark:start -->
+No published results yet. They are produced by running `node tools/benchmark.ts --write` in this
+repository (it fills in this section), and the false-fix rate by grading the run's sheets.
+<!-- benchmark:end -->
+
 ## Quick start
 
 Needs Node 24.
@@ -309,6 +323,26 @@ node src/cli.ts issues --csv > register.csv
 Exit codes: `0` no issues, `1` issues found (`ci`: new issues or stale baseline entries; `pr`:
 some fixes skipped), `2` scan incomplete (a page or state failed, or `maxPages` was hit; `pr`:
 stopped by a rate limit), `3` bad arguments, config or setup.
+
+## Documentation
+
+[How it works](docs/how-it-works.md) · [Command line](docs/cli.md) ·
+[Configuration](docs/configuration.md) · [Safety](docs/safety.md) ·
+[Limitations](docs/limitations.md) · [False-fix rubric](docs/false-fix-rubric.md) ·
+[Screen-reader test](docs/screen-reader-test.md)
+
+## Related tools
+
+remedia11y builds on axe-core and borrows ideas from the tools below. Checked 2026-12-01.
+
+| Tool | What it does well | How remedia11y differs |
+|---|---|---|
+| [axe-core](https://github.com/dequelabs/axe-core) / axe DevTools | The rule engine most tools (including this one) use; very few false positives | remedia11y runs it, adds keyboard, focus and reflow checks, maps to source and fixes |
+| [Lighthouse](https://github.com/GoogleChrome/lighthouse), [Pa11y](https://github.com/pa11y/pa11y) | Quick page audits and CI checks | they report; remedia11y also maps, fixes and verifies |
+| [GitHub accessibility scanner](https://github.com/github/accessibility-scanner) + Copilot | Free Action: scans, files issues, Copilot opens PRs | it checks after the PR (a later scan); remedia11y proves each fix before the PR exists, and finds the source line deterministically |
+| [Marlo](https://github.com/KarthikSubramanian07/Marlo) | Several engines with published precision on the W3C ACT corpus; codemods behind an accuracy gate | similar spirit; remedia11y adds React 19 / Next 16 call-site mapping and a person-graded false-fix rate |
+| [kerbcut](https://github.com/afkzonagroup/kerbcut) | EAA documents: Annex V information and statements in every EU language (AGPL) | remedia11y's reports are a register and conformance skeletons only; no code is shared (licence) |
+| Deque axe MCP server, [accessibility-agents](https://github.com/Community-Access/accessibility-agents) | Accessibility checks inside coding agents | remedia11y is a deterministic pipeline; a model only drafts words, and every edit is verified |
 
 ## Safety
 
