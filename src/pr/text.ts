@@ -66,7 +66,8 @@ function wcagLabel(meta: BundleMeta): string {
 }
 
 export function prTitle(meta: BundleMeta): string {
-  const where = meta.source === null ? (meta.files[0] ?? "") : meta.source.replace(/:\d+$/, "");
+  // The file the edit is in (for a CSS fix that is the stylesheet, not the element's page).
+  const where = meta.files.length === 1 ? meta.files[0] : `${meta.files.length} files`;
   const title = `a11y: ${meta.help} (${wcagLabel(meta)}) in ${where}`;
   // One line, no control characters, GitHub's limit is 256.
   // biome-ignore lint/suspicious/noControlCharactersInRegex: matching control characters is the point
@@ -118,9 +119,9 @@ export function prBody(meta: BundleMeta, images: Images | null): string {
     "",
     "## The fix",
     "",
-    `${text(meta.description, 300)}${meta.source === null ? "" : ` at ${code(meta.source)}`} (codemod ${code(meta.codemod)}).`,
+    `${text(meta.description, 300)} (codemod ${code(meta.codemod)}).`,
     "",
-    `Files: ${meta.files.map((f) => code(f, 120)).join(", ")}`,
+    `Files changed: ${meta.files.map((f) => code(f, 120)).join(", ")}${meta.source === null ? "" : `. The element comes from ${code(meta.source)}.`}`,
   );
   if (meta.draft !== null) {
     out.push("", `Why the model chose these words: ${text(meta.draft.reason, 300)}`);

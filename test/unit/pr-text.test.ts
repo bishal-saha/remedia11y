@@ -51,6 +51,10 @@ describe("branch, title, commit", () => {
     expect(prTitle({ ...meta, wcag: [], bestPractice: true, source: null })).toContain(
       "(best practice) in style.css",
     );
+    expect(prTitle({ ...meta, files: ["a.css", "b.tsx"] })).toMatch(/in 2 files$/);
+    expect(prBody(meta, null)).toContain(
+      "Files changed: `style.css`. The element comes from `style.css:42`.",
+    );
     expect(commitMessage(meta)).toContain("Verified by remedia11y in 6 page states.");
   });
 });

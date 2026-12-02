@@ -3,10 +3,11 @@
 Finds accessibility (WCAG 2.2) issues in a running web app, traces each one to the source code that
 produced it, proposes a verified fix and opens a pull request. No overlays, no compliance claims.
 
-**Status:** phase 5 of 8. What works today: scanning, interactive states, axe plus five checks
+**Status:** phase 6 of 8. What works today: scanning, interactive states, axe plus five checks
 of remedia11y's own, the issue register, mapping every finding to the source line that renders
-it, and **verified fixes** for the mechanical rules (no LLM). Fixes that need words (alt text,
-names, labels) and pull requests come in later phases.
+it, **verified fixes** for the mechanical rules, **drafted words** checked the same way, **one pull
+request per verified fix** with its evidence, and a **CI check** against a committed baseline (also
+as a GitHub Action). Compliance outputs and published benchmarks come in phases 7 and 8.
 
 ## What it does
 
@@ -170,6 +171,70 @@ remedia11y fix --config remedia11y.config.json --llm --max-cost 0.50 # cap the s
   items.
 - Without `--llm` nothing changes: codemods only, no key, no cost.
 
+## Pull requests: `remedia11y pr`
+
+After a dry-run `remedia11y fix`, every verified fix is an evidence bundle in
+`.remedia11y/fixes/NN-<rule>/`: the patch, before/after pictures of the element in the state that
+was verified, what the verifier checked, and the pull request text (`body.md`, read it first).
+
+```bash
+remedia11y pr                    # dry run: checks each fix applies to the remote's default branch
+GITHUB_TOKEN=… remedia11y pr --push   # one branch + pull request per fix
+```
+
+- **One PR per fix**, on its own branch `remedia11y/<rule>-<id>`, made from the remote's base
+  branch in a temporary git worktree: your checkout, index and branches are never touched.
+- Each PR says what was wrong (rule, WCAG criterion, pages, the element), what the edit does,
+  **how it was verified**, before/after pictures, and a **checklist of what a person must still
+  check** for that kind of fix. Drafted words carry a warning at the top.
+- **Reruns update the same PRs.** A PR someone closed is not reopened; a branch someone added
+  commits to (a reviewer improving the words) is left alone; pushes use `--force-with-lease` and
+  only ever go to `remedia11y/` branches. A fix that no longer applies to the base is reported,
+  not forced.
+- Pictures are committed to one extra branch, `remedia11y/evidence`, and linked from the PRs
+  (`--no-images` skips this). Page content quoted in a PR (markup, selectors, drafted words) is
+  escaped: it cannot add links, images, HTML or @-mentions.
+- GitHub only for now (github.com or Enterprise via `GITHUB_API_URL`); the token needs contents
+  and pull-requests write access. The PR URL is recorded in the issue register.
+
+## CI: fail on new issues only
+
+```bash
+remedia11y baseline --start "npm run start" http://localhost:3000/   # writes remedia11y.baseline.json: commit it
+remedia11y ci --start "npm run start" http://localhost:3000/         # in CI
+```
+
+- `ci` fails (exit 1) on **new issues** and on **stale baseline entries**: an issue in the
+  baseline that is gone although its page was scanned. Remove those with
+  `remedia11y ci --update-baseline` (and commit the file), so a fixed problem cannot come back
+  unnoticed. Entries whose pages were not reached this time are "not checked", never stale.
+- Pages are stored as paths, so the baseline works when CI serves the app on another port.
+  Entries match by fingerprint, or by rule and markup in the same file when the line moved.
+- `--start` runs the app in its own process group and stops exactly that group afterwards.
+- The report goes to the log, to the job summary (`$GITHUB_STEP_SUMMARY`) and, with `--comment`,
+  to one comment on the pull request that is updated on every push. A fork's read-only token
+  cannot comment: that is a warning, the check result stands.
+
+As a GitHub Action (see `examples/workflows/`):
+
+```yaml
+permissions:
+  contents: read
+  pull-requests: write
+steps:
+  - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    with: { persist-credentials: false }
+  - run: npm ci && npm run build
+  - uses: bishal-saha/remedia11y@v0 # pin to a commit SHA
+    with:
+      start: npm run start
+      url: http://localhost:3000/
+```
+
+Inputs: `url`, `start`, `config`, `baseline`, `comment` (default `true`), `working-directory`,
+`node-version`. Output `result`: `pass`, `fail` or `error`. `examples/workflows/accessibility-fix.yml`
+runs `fix` and `pr --push` by hand (workflow_dispatch).
+
 ## Quick start
 
 Needs Node 24.
@@ -187,8 +252,9 @@ node src/cli.ts issues
 node src/cli.ts issues --csv > register.csv
 ```
 
-Exit codes: `0` no issues, `1` issues found, `2` scan incomplete (a page or state failed, or
-`maxPages` was hit), `3` bad arguments or config.
+Exit codes: `0` no issues, `1` issues found (`ci`: new issues or stale baseline entries; `pr`:
+some fixes skipped), `2` scan incomplete (a page or state failed, or `maxPages` was hit; `pr`:
+stopped by a rate limit), `3` bad arguments, config or setup.
 
 ## Safety
 
