@@ -24,7 +24,17 @@ import {
   repoRoot,
   sameCommit,
 } from "./git.ts";
-import { branchName, commitMessage, type Images, LABELS, prBody, prTitle } from "./text.ts";
+import {
+  branchName,
+  commitMessage,
+  editedByPerson,
+  type Images,
+  LABELS,
+  parseMarker,
+  prBody,
+  prTitle,
+  stampedBody,
+} from "./text.ts";
 
 export interface PrOptions {
   fixesDir: string;
@@ -137,16 +147,33 @@ export async function runPr(options: PrOptions): Promise<PrRun> {
         continue;
       }
       const tip = fetchBranch(root, options.remote, branch);
-      if (tip !== null && !isOurs(root, tip, baseSha, meta.fingerprint)) {
-        result.reason = `the branch ${branch} has commits remedia11y did not make; left alone`;
+      const marker = existing === null ? null : parseMarker(existing.body);
+      if (tip !== null) {
+        // Ours = exactly the commit our PR says we pushed (an amended or added commit is not),
+        // or, with no PR to ask, one commit of ours on the base.
+        const ours =
+          marker?.commit != null
+            ? tip === marker.commit
+            : isOurs(root, tip, baseSha, meta.fingerprint);
+        if (!ours) {
+          result.reason = `the branch ${branch} has commits remedia11y did not make; left alone`;
+          if (existing !== null) result.url = existing.url;
+          continue;
+        }
+      }
+      if (existing !== null && editedByPerson(existing)) {
+        result.reason =
+          "a person edited the pull request's title or text; left alone (close it to have remedia11y start over)";
+        result.url = existing.url;
         continue;
       }
       const codeChanged = tip === null || !sameCommit(root, tip, made.sha);
       if (codeChanged) pushBranch(root, options.remote, branch, made.sha, tip);
+      const pushed = codeChanged ? made.sha : (tip as string);
 
       const images = pictures?.get(bundle.name) ?? null;
       const title = prTitle(meta);
-      const body = prBody(meta, images);
+      const body = stampedBody(title, prBody(meta, images), pushed, meta.fingerprint);
       if (existing === null) {
         const pr = await forge.createPr({ title, body, head: branch, base });
         result.status = "opened";
@@ -158,10 +185,8 @@ export async function runPr(options: PrOptions): Promise<PrRun> {
         }
       } else {
         result.url = existing.url;
-        // Pictures are pinned to an evidence commit, so a rerun always has new links: compare
-        // the text without them.
-        const same = existing.title === title && unpictured(existing.body) === unpictured(body);
-        if (!codeChanged && same) result.status = "unchanged";
+        const same = existing.title === title && existing.body.replace(/\r\n/g, "\n") === body;
+        if (same) result.status = "unchanged";
         else {
           await forge.updatePr(existing.number, { title, body });
           result.status = "updated";
@@ -178,8 +203,6 @@ export async function runPr(options: PrOptions): Promise<PrRun> {
   }
   return { base, results, ...(stopped === undefined ? {} : { stopped }) };
 }
-
-const unpictured = (body: string) => body.replace(/!\[(before|after)\]\([^)]*\)/g, "![$1]()");
 
 /**
  * Put every bundle's pictures on the evidence branch in one commit and return their links. A

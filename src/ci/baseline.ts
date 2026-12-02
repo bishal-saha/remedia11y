@@ -135,14 +135,17 @@ export function parseBaseline(text: string, file = "baseline"): Baseline {
 
 /**
  * Was this entry looked for in this scan? Yes when at least one of its places (page + state) was
- * scanned without error. A page that was not reached, or a menu that did not open this time, says
- * nothing about whether the issue is fixed.
+ * scanned without error. A page that was not reached, a menu that did not open, or a state whose
+ * checks failed or did not finish (the keyboard walk hit its limit) says nothing about whether
+ * the issue is fixed.
  */
 export function wasChecked(entry: BaselineEntry, pages: readonly PageRecord[]): boolean {
   const scanned = new Map<string, PageRecord>();
   for (const page of pages) if (page.status === "scanned") scanned.set(pathOf(page.url), page);
   return entry.places.some((place) => {
-    return scanned.get(place.page)?.states.includes(place.state) ?? false;
+    const page = scanned.get(place.page);
+    if (page === undefined || !page.states.includes(place.state)) return false;
+    return !page.stateErrors.some((e) => e.startsWith(`${place.state}: `));
   });
 }
 

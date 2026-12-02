@@ -18,7 +18,13 @@ import {
   serialiseBaseline,
   updateBaseline,
 } from "./baseline.ts";
-import { type CiReport, passed, renderCiMarkdown, renderCiText } from "./report.ts";
+import {
+  type CiReport,
+  type CiStatus,
+  ciStatus,
+  renderCiMarkdown,
+  renderCiText,
+} from "./report.ts";
 import { type AppServer, startServer } from "./server.ts";
 
 export const TOOL = `remedia11y ${VERSION}`;
@@ -31,6 +37,7 @@ export interface CiOptions {
   /** Folder to run `start` in. */
   cwd?: string;
   update?: boolean;
+  allowIncomplete?: boolean;
   log?: (message: string) => void;
   browser?: Browser;
 }
@@ -40,6 +47,7 @@ export interface CiRun {
   text: string;
   markdown: string;
   ok: boolean;
+  status: CiStatus;
 }
 
 /** Scan with the app started first when asked, and stopped whatever happens. */
@@ -111,12 +119,14 @@ export async function runCi(config: ScanConfig, options: CiOptions): Promise<CiR
     complete: scan.complete,
     baselineFile: options.baselineFile,
     updated: update,
+    allowIncomplete: options.allowIncomplete === true,
   };
   return {
     report,
     text: renderCiText(report),
     markdown: renderCiMarkdown(report),
-    ok: passed(report),
+    ok: ciStatus(report) === "pass",
+    status: ciStatus(report),
   };
 }
 

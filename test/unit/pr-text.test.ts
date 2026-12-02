@@ -3,10 +3,13 @@ import type { BundleMeta } from "../../src/fix/bundle.ts";
 import {
   branchName,
   commitMessage,
+  editedByPerson,
   fingerprintOf,
   PR_MARKER,
+  parseMarker,
   prBody,
   prTitle,
+  stampedBody,
 } from "../../src/pr/text.ts";
 
 const meta: BundleMeta = {
@@ -59,6 +62,24 @@ describe("branch, title, commit", () => {
   });
 });
 
+describe("stamped bodies", () => {
+  it("record the pushed commit and notice a person's edit to the title or text", () => {
+    const body = stampedBody("a11y: t", prBody(meta, null), "a".repeat(40), meta.fingerprint);
+    expect(parseMarker(body)).toMatchObject({
+      fingerprint: meta.fingerprint,
+      commit: "a".repeat(40),
+    });
+    expect(fingerprintOf(body)).toBe(meta.fingerprint);
+    expect(editedByPerson({ title: "a11y: t", body })).toBe(false);
+    expect(editedByPerson({ title: "a11y: t", body: body.replace(/\n/g, "\r\n") })).toBe(false);
+    expect(editedByPerson({ title: "a11y: better title", body })).toBe(true);
+    expect(editedByPerson({ title: "a11y: t", body: `${body}\nReviewer: please also fix X` })).toBe(
+      true,
+    );
+    expect(editedByPerson({ title: "a11y: t", body: "no marker" })).toBe(true);
+  });
+});
+
 describe("prBody", () => {
   it("has the evidence, the pictures and a checklist for this codemod", () => {
     const body = prBody(meta, { before: "https://x/b.png", after: "https://x/a.png" });
@@ -77,6 +98,7 @@ describe("prBody", () => {
       {
         ...meta,
         codemod: "draft-name",
+        images: false,
         draft: {
           text: "Brown leather boot",
           reason: "the crop shows a boot",
@@ -89,7 +111,9 @@ describe("prBody", () => {
     expect(body).toContain("drafted by claude-opus-5-5");
     expect(body).toContain("`Brown leather boot`");
     expect(body).toContain("**The words are true and useful**");
-    expect(body).toContain("Nothing changes on screen");
+    expect(body).toContain("No before/after pictures: the change does not show");
+    // Pictures exist but were not published: say so, do not claim nothing changed (review #8).
+    expect(prBody(meta, null)).toContain("pictures were not published");
   });
 
   it("keeps page content and model words inert", () => {

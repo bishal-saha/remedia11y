@@ -60,33 +60,44 @@ export async function startServer(options: StartOptions): Promise<AppServer> {
   child.stderr?.on("data", (chunk: Buffer) => {
     log += chunk.toString();
   });
-  // If this process itself is killed, take the server's process group with it.
-  const onExit = () => {
-    if (child.pid !== undefined && child.exitCode === null) {
-      try {
-        process.kill(-child.pid, "SIGKILL");
-      } catch {
-        // already gone
-      }
+  // The group outlives the shell that started it (a script that backgrounds the server), so it
+  // is always signalled as a group, whether or not the shell itself is still running.
+  const killGroup = (signal: NodeJS.Signals): boolean => {
+    if (child.pid === undefined) return false;
+    try {
+      process.kill(-child.pid, signal);
+      return true;
+    } catch {
+      return false; // no process left in the group
     }
   };
+  // If this process exits or is interrupted (Ctrl-C, a cancelled CI job), take the group too.
+  const onExit = () => {
+    killGroup("SIGKILL");
+  };
+  const onSignal = (signal: NodeJS.Signals) => {
+    killGroup("SIGKILL");
+    process.exit(signal === "SIGINT" ? 130 : 143);
+  };
   process.once("exit", onExit);
+  process.once("SIGINT", onSignal);
+  process.once("SIGTERM", onSignal);
+  const groupAlive = () => {
+    if (child.pid === undefined) return false;
+    try {
+      process.kill(-child.pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
   const stop = async () => {
     process.off("exit", onExit);
-    if (child.pid === undefined || child.exitCode !== null) return;
-    try {
-      process.kill(-child.pid, "SIGTERM");
-    } catch {
-      return;
-    }
-    for (let i = 0; i < 50 && child.exitCode === null && child.signalCode === null; i++) {
-      await sleep(100);
-    }
-    try {
-      process.kill(-child.pid, "SIGKILL");
-    } catch {
-      // already gone
-    }
+    process.off("SIGINT", onSignal);
+    process.off("SIGTERM", onSignal);
+    if (!killGroup("SIGTERM")) return;
+    for (let i = 0; i < 50 && groupAlive(); i++) await sleep(100);
+    killGroup("SIGKILL");
   };
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {

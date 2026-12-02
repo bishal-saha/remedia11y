@@ -45,16 +45,27 @@ export function codeBlock(value: string, lang = "", max = 2000): string {
  * `@team` stays readable but does not notify anyone; `#12` does not link an issue.
  */
 export function text(value: string, max = 300): string {
-  return clip(value.replace(CONTROL, "").replace(/\s+/g, " ").trim(), max)
-    .replace(/[\\`*_{}[\]()<>#+!|~]/g, (c) => `\\${c}`)
-    .replace(/&/g, "&amp;")
-    .replace(/@/g, "@\u2060")
-    .replace(/^([-=])/, "\\$1")
-    .replace(/^(\d+)\.(\s)/, "$1\\.$2");
+  return (
+    clip(value.replace(CONTROL, "").replace(/\s+/g, " ").trim(), max)
+      .replace(/[\\`*_{}[\]()<>#+!|~]/g, (c) => `\\${c}`)
+      .replace(/&/g, "&amp;")
+      .replace(/@/g, "@\u2060")
+      // No bare links: GitHub turns "https://…" and "www.…" into links on its own.
+      .replace(/:\/\//g, ":\u2060//")
+      .replace(/\bwww\./gi, (w) => `${w.slice(0, 3)}\u2060.`)
+      .replace(/^([-=])/, "\\$1")
+      .replace(/^(\d+)\.(\s)/, "$1\\.$2")
+  );
 }
 
 /** A table cell: like text(), and the pipe is already escaped. */
 export const cell = (value: string, max = 120) => text(value, max);
+
+/**
+ * Inline code inside a table cell. GitHub splits table cells at every unescaped "|", even inside
+ * a code span, which would let the rest of the value out of the span: escape it.
+ */
+export const cellCode = (value: string, max = 200) => code(value, max).replace(/\|/g, "\\|");
 
 /** A link to a known-good https URL (axe's rule help); anything else becomes plain text. */
 export function link(label: string, url: string): string {
@@ -65,5 +76,5 @@ export function link(label: string, url: string): string {
     return text(label);
   }
   if (parsed.protocol !== "https:") return text(label);
-  return `[${text(label)}](${parsed.href.replace(/[()\s]/g, encodeURIComponent)})`;
+  return `[${text(label)}](${parsed.href.replace(/[()\s|]/g, encodeURIComponent)})`;
 }

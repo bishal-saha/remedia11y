@@ -194,8 +194,12 @@ GITHUB_TOKEN=… remedia11y pr --push   # one branch + pull request per fix
 - Pictures are committed to one extra branch, `remedia11y/evidence`, and linked from the PRs
   (`--no-images` skips this). Page content quoted in a PR (markup, selectors, drafted words) is
   escaped: it cannot add links, images, HTML or @-mentions.
-- GitHub only for now (github.com or Enterprise via `GITHUB_API_URL`); the token needs contents
-  and pull-requests write access. The PR URL is recorded in the issue register.
+- GitHub only for now; the token needs contents and pull-requests write access. It is only ever
+  sent to github.com, the Actions server, or a GitHub Enterprise host you name in
+  `R11Y_GITHUB_HOST` (never to a host just because a git remote points there). The PR URL is
+  recorded in the issue register.
+- A PR whose title or text a person edited, or whose branch has a commit remedia11y did not
+  push, is left alone on reruns. Close it to have remedia11y start over.
 
 ## CI: fail on new issues only
 
@@ -210,7 +214,12 @@ remedia11y ci --start "npm run start" http://localhost:3000/         # in CI
   unnoticed. Entries whose pages were not reached this time are "not checked", never stale.
 - Pages are stored as paths, so the baseline works when CI serves the app on another port.
   Entries match by fingerprint, or by rule and markup in the same file when the line moved.
-- `--start` runs the app in its own process group and stops exactly that group afterwards.
+- `--start` runs the app in its own process group and stops exactly that group afterwards (also
+  on Ctrl-C or a cancelled job). The command must run the app in the foreground: something that
+  daemonises (`pm2 start`, `docker compose up -d`) leaves the group and is not stopped.
+- A scan where some pages or states failed is **incomplete** (exit 2, Action result `incomplete`):
+  a pull request that breaks a page must not pass as "no new issues". `--allow-incomplete`
+  accepts it.
 - The report goes to the log, to the job summary (`$GITHUB_STEP_SUMMARY`) and, with `--comment`,
   to one comment on the pull request that is updated on every push. A fork's read-only token
   cannot comment: that is a warning, the check result stands.
@@ -232,7 +241,7 @@ steps:
 ```
 
 Inputs: `url`, `start`, `config`, `baseline`, `comment` (default `true`), `working-directory`,
-`node-version`. Output `result`: `pass`, `fail` or `error`. `examples/workflows/accessibility-fix.yml`
+`node-version`. Output `result`: `pass`, `fail`, `incomplete` or `error`. `examples/workflows/accessibility-fix.yml`
 runs `fix` and `pr --push` by hand (workflow_dispatch).
 
 ## Quick start

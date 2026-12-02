@@ -195,6 +195,34 @@ describe("remedia11y pr", () => {
     expect(git(bare, "rev-parse", branch)).toBe(tip);
   });
 
+  it("a PR a person edited, or a commit a person amended, is left alone (review #6, #7)", async () => {
+    bundle("01-color-contrast", "fp-one", false);
+    await cli(["pr", "--push", "-q"], github());
+    const pr = gh.pulls[0] as (typeof gh.pulls)[number];
+
+    // A reviewer rewrites part of the description.
+    const original = pr.body;
+    pr.body = `${original}\nReviewer: the brand team approved #767676.`;
+    const edited = await cli(["pr", "--push", "-q"], github());
+    expect(edited.code).toBe(1);
+    expect(edited.out).toContain("a person edited the pull request's title or text; left alone");
+    expect(pr.body).toContain("Reviewer: the brand team approved");
+    pr.body = original;
+
+    // A reviewer amends the commit (the trailer stays) and force-pushes.
+    git(work, "fetch", "-q", "origin", pr.head);
+    git(work, "checkout", "-q", "FETCH_HEAD");
+    writeFileSync(join(work, "style.css"), ".promo { color: #595959; }\n");
+    git(work, "commit", "-q", "--amend", "-a", "--no-edit");
+    git(work, "push", "-q", "--force", "origin", `HEAD:refs/heads/${pr.head}`);
+    git(work, "checkout", "-q", "main");
+    const amended = git(bare, "rev-parse", pr.head);
+    const again = await cli(["pr", "--push", "-q"], github());
+    expect(again.code).toBe(1);
+    expect(again.out).toContain("has commits remedia11y did not make; left alone");
+    expect(git(bare, "rev-parse", pr.head)).toBe(amended);
+  });
+
   it("a fix that no longer applies to the base is reported, others go ahead", async () => {
     bundle("01-color-contrast", "fp-one", false);
     // The base moved on: the line the second fix edits is gone.
@@ -218,5 +246,13 @@ describe("remedia11y pr", () => {
     const local = await cli(["pr", "--push", "-q"], { GITHUB_TOKEN: TOKEN });
     expect(local.code).toBe(3);
     expect(local.err).toContain("is not a GitHub repository");
+    // A GitLab remote never gets the GitHub token (review #1).
+    git(work, "remote", "set-url", "origin", "https://gitlab.com/acme/shop.git");
+    const gitlab = await cli(["pr", "--push", "-q"], { GH_TOKEN: TOKEN });
+    expect(gitlab.code).toBe(3);
+    expect(gitlab.err).toContain(
+      "not a GitHub repository (gitlab.com; for GitHub Enterprise set R11Y_GITHUB_HOST)",
+    );
+    git(work, "remote", "set-url", "origin", bare);
   });
 });

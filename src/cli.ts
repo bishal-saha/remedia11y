@@ -180,6 +180,7 @@ interface CiCliOptions {
   force?: boolean;
   comment?: boolean;
   pr?: number;
+  allowIncomplete?: boolean;
   maxPages?: number;
   quiet?: boolean;
 }
@@ -224,6 +225,7 @@ async function ciCommand(url: string | undefined, options: CiCliOptions): Promis
   const run = await runCi(config, {
     ...ciOptions(options),
     update: options.updateBaseline ?? false,
+    allowIncomplete: options.allowIncomplete ?? false,
   });
   process.stdout.write(run.text);
   try {
@@ -232,7 +234,7 @@ async function ciCommand(url: string | undefined, options: CiCliOptions): Promis
     console.error(`warning: could not write the job summary: ${String(error)}`);
   }
   if (options.comment) await postComment(run.markdown, options.pr);
-  return run.ok ? EXIT.clean : EXIT.issues;
+  return { pass: EXIT.clean, fail: EXIT.issues, incomplete: EXIT.incomplete }[run.status];
 }
 
 /**
@@ -268,7 +270,8 @@ interface PrCliOptions {
 
 async function prCommand(options: PrCliOptions): Promise<number> {
   const { runPr, renderPrReport } = await import("./pr/run.ts");
-  const fixesDir = resolve(dirname(DEFAULT_DB), "fixes");
+  // The fixes sit next to the register (both in the .remedia11y working folder).
+  const fixesDir = resolve(dirname(options.db), "fixes");
   let forge: import("./pr/forge.ts").Forge | undefined;
   if (options.push) {
     const { findRepo, makeForge } = await import("./pr/github.ts");
@@ -382,6 +385,7 @@ export function buildProgram(setExit: (code: number) => void): Command {
       positiveInt,
     )
     .option("--update-baseline", "accept this scan: remove stale entries, add new issues")
+    .option("--allow-incomplete", "pass even when some pages or states could not be scanned")
     .option("--comment", "post the report as one comment on the pull request (GITHUB_TOKEN)")
     .option(
       "--pr <number>",

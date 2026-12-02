@@ -18,6 +18,7 @@ set -e
 case "$code" in
   0) result=pass ;;
   1) result=fail ;;
+  2) result=incomplete ;;
   *) result=error ;;
 esac
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then echo "result=$result" >> "$GITHUB_OUTPUT"; fi

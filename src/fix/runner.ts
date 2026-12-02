@@ -120,6 +120,9 @@ export async function runFix(config: ScanConfig, options: FixOptions): Promise<F
       const patchDir = writePatches(options.stateDir, verified, workspace);
       return { scan, outcomes, applied: false, files, patchDir, ...llmSummary(site) };
     }
+    // Bundles from an earlier dry run describe edits that are now being applied (or rejected):
+    // remove them so remedia11y pr cannot push them later.
+    rmSync(resolve(options.stateDir, "fixes"), { recursive: true, force: true });
     const applied = await applyTogether(verified, site, workspace, log);
     if (applied) workspace.keepAll();
     else workspace.restoreAll();

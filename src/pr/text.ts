@@ -154,7 +154,12 @@ export function prBody(meta: BundleMeta, images: Images | null): string {
       `| ![before](${images.before}) | ![after](${images.after}) |`,
     );
   } else {
-    out.push("", "Nothing changes on screen in the page's default view.");
+    out.push(
+      "",
+      meta.images
+        ? "Before/after pictures were not published with this pull request (`--no-images`, or publishing them failed); they are in the local evidence bundle."
+        : "No before/after pictures: the change does not show in a still screenshot of the verified state (a `lang` attribute, or a focus style that only appears while a control has focus).",
+    );
   }
 
   out.push("", "## Please check", "");
@@ -168,8 +173,53 @@ export function prBody(meta: BundleMeta, images: Images | null): string {
   return `${out.join("\n")}\n`;
 }
 
-/** Find the fingerprint in a PR body this tool wrote. */
+export interface Marker {
+  fingerprint: string;
+  /** The commit remedia11y pushed for this PR. */
+  commit: string | null;
+  /** Hash of the title and body remedia11y wrote: anything else means a person edited them. */
+  stamp: string | null;
+}
+
+const MARKER_LINE =
+  /^<!-- remedia11y:pr fingerprint=([\w:.-]+)(?: commit=([0-9a-f]{40,64}))?(?: stamp=([0-9a-f]{16}))? -->$/;
+
+/** Read the first line of a PR body this tool wrote. */
+export function parseMarker(body: string): Marker | null {
+  const match = MARKER_LINE.exec(body.split("\n", 1)[0]?.trim() ?? "");
+  if (!match) return null;
+  return { fingerprint: match[1] as string, commit: match[2] ?? null, stamp: match[3] ?? null };
+}
+
 export function fingerprintOf(body: string): string | null {
-  const match = /<!-- remedia11y:pr fingerprint=([\w:.-]+) -->/.exec(body);
-  return match?.[1] ?? null;
+  return parseMarker(body)?.fingerprint ?? null;
+}
+
+/** Everything after the marker line, line endings as GitHub may store them (CRLF) normalised. */
+const rest = (body: string) =>
+  body
+    .replace(/\r\n/g, "\n")
+    .replace(/^[^\n]*\n?/, "")
+    .trimEnd();
+
+const stampOf = (title: string, body: string) =>
+  createHash("sha256")
+    .update(`${title}\n${rest(body)}`)
+    .digest("hex")
+    .slice(0, 16);
+
+/** The body as pushed: the marker carries the commit and a stamp of exactly this title + text. */
+export function stampedBody(
+  title: string,
+  body: string,
+  commit: string,
+  fingerprint: string,
+): string {
+  return `${PR_MARKER} fingerprint=${fingerprint} commit=${commit} stamp=${stampOf(title, body)} -->\n${rest(body)}\n`;
+}
+
+/** A person changed the title or text since remedia11y last wrote them (or the marker is gone). */
+export function editedByPerson(pr: { title: string; body: string }): boolean {
+  const marker = parseMarker(pr.body);
+  return marker?.stamp == null || stampOf(pr.title, pr.body) !== marker.stamp;
 }

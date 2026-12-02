@@ -38,7 +38,7 @@ inputs:
     default: "24"
 outputs:
   result:
-    description: pass, fail (new issues or stale baseline entries) or error.
+    description: pass, fail (new issues or stale baseline entries), incomplete (pages or states could not be scanned) or error.
     value: ${{ steps.ci.outputs.result }}
 runs:
   using: composite

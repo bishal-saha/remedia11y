@@ -179,6 +179,23 @@ describe("compareBaseline", () => {
     expect(compareBaseline(inMenu, [], { pages: opened }).stale).toHaveLength(1);
   });
 
+  it("a state whose checks failed or did not finish is not checked (review #4)", () => {
+    const keyboard = createBaseline(
+      groupFindings([finding("", { ruleId: "r11y-keyboard", target: [".fake"] })]),
+      SITE,
+      "t",
+    );
+    const walkFailed = [
+      page(SITE, { stateErrors: ["default: keyboard walk stopped after 200 tab stops"] }),
+    ];
+    const result = compareBaseline(keyboard, [], { pages: walkFailed });
+    expect(result.stale).toEqual([]);
+    expect(result.notChecked).toHaveLength(1);
+    // An error in another state of the page does not matter for this one.
+    const menuFailed = [page(SITE, { stateErrors: ["toggle: Menu: did not open"] })];
+    expect(compareBaseline(keyboard, [], { pages: menuFailed }).stale).toHaveLength(1);
+  });
+
   it("a line that moved in the same file is still known; another file is new", () => {
     const moved = groupFindings([finding("", at("app/page.tsx", 15)), finding("about", CONTRAST)]);
     const result = compareBaseline(baseline, moved, { pages: pages(SITE, "", "about") });

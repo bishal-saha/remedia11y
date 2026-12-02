@@ -8,7 +8,7 @@ import { fixLocation } from "../group.ts";
 import { formatLocation } from "../model.ts";
 import { plural, printable } from "../report.ts";
 import { type BaselineEntry, type Comparison, pathOf } from "./baseline.ts";
-import { cell, code, link, text } from "./markdown.ts";
+import { cell, cellCode, code, link, text } from "./markdown.ts";
 
 export interface CiReport {
   comparison: Comparison;
@@ -18,16 +18,30 @@ export interface CiReport {
   baselineFile: string;
   /** --update-baseline: the file was rewritten. */
   updated: boolean;
+  /** --allow-incomplete: a scan with failed pages or states may still pass. */
+  allowIncomplete?: boolean;
 }
+
+export type CiStatus = "pass" | "fail" | "incomplete";
 
 /** Marker of remedia11y's own PR comment, so it is updated instead of added again. */
 export const COMMENT_MARKER = "<!-- remedia11y -->";
 
-export function passed(report: Pick<CiReport, "comparison" | "updated">): boolean {
-  return (
-    report.updated || (report.comparison.new.length === 0 && report.comparison.stale.length === 0)
-  );
+/**
+ * fail: new issues or stale entries. incomplete: nothing got worse where we looked, but some pages
+ * or states could not be scanned, so new issues there would be invisible (a pull request that
+ * breaks a page must not pass as "no new issues"). pass: everything else.
+ */
+export function ciStatus(
+  report: Pick<CiReport, "comparison" | "updated" | "complete" | "allowIncomplete">,
+): CiStatus {
+  if (report.updated) return "pass";
+  if (report.comparison.new.length > 0 || report.comparison.stale.length > 0) return "fail";
+  if (!report.complete && !report.allowIncomplete) return "incomplete";
+  return "pass";
 }
+
+export const passed = (report: Parameters<typeof ciStatus>[0]) => ciStatus(report) === "pass";
 
 const entries = (n: number, adjective = "") => `${n} ${adjective}${n === 1 ? "entry" : "entries"}`;
 
@@ -36,8 +50,12 @@ function verdict(report: CiReport): string {
   if (report.updated) {
     return `Baseline updated: ${entries(c.new.length)} added, ${entries(c.stale.length)} removed.`;
   }
-  if (passed(report)) {
+  const status = ciStatus(report);
+  if (status === "pass") {
     return `No new accessibility issues (${c.known.length} known in the baseline).`;
+  }
+  if (status === "incomplete") {
+    return "Incomplete: some pages or states could not be scanned, so new issues there would not be seen (see the log; --allow-incomplete to accept).";
   }
   const parts: string[] = [];
   if (c.new.length > 0) parts.push(plural(c.new.length, "new issue"));
@@ -97,7 +115,7 @@ function entryLine(entry: BaselineEntry): string {
 
 export function renderCiMarkdown(report: CiReport): string {
   const { comparison: c } = report;
-  const icon = passed(report) ? "✅" : "❌";
+  const icon = { pass: "✅", fail: "❌", incomplete: "⚠️" }[ciStatus(report)];
   const out = [COMMENT_MARKER, `### ${icon} remedia11y: ${text(verdict(report))}`, ""];
   const scanned = report.pages.filter((p) => p.status === "scanned").length;
   out.push(
@@ -114,7 +132,7 @@ export function renderCiMarkdown(report: CiReport): string {
     for (const issue of c.new.slice(0, 50)) {
       const where = whereIssue(issue);
       out.push(
-        `| ${issue.impact ?? "-"} | ${link(issue.ruleId, issue.helpUrl)}: ${cell(issue.help)} | ${cell(issue.wcag.criteria.join(", ") || "best practice")} | ${where.source === null ? "" : `${code(where.source)} `}${code(where.page)}${cell(pagesNote(issue))} | ${code(where.target, 80)} |`,
+        `| ${issue.impact ?? "-"} | ${link(issue.ruleId, issue.helpUrl)}: ${cell(issue.help)} | ${cell(issue.wcag.criteria.join(", ") || "best practice")} | ${where.source === null ? "" : `${cellCode(where.source)} `}${cellCode(where.page)}${cell(pagesNote(issue))} | ${cellCode(where.target, 80)} |`,
       );
     }
     if (c.new.length > 50) out.push("", `…and ${c.new.length - 50} more (see the job log).`);

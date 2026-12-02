@@ -113,7 +113,7 @@ describe("phase 6 acceptance: CI baseline and pull requests on Kestrel", () => {
       expect(pr.labels).toEqual(["accessibility", "remedia11y"]);
     }
     const lang = gh.pulls.find((p) => p.title.includes("lang")) as (typeof gh.pulls)[number];
-    expect(lang.body).toContain("Nothing changes on screen");
+    expect(lang.body).toContain("No before/after pictures: the change does not show");
     expect(lang.body).toContain("The language is right");
     // Each branch is one commit on main that changes only what its fix changes.
     for (const pr of gh.pulls) {

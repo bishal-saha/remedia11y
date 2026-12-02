@@ -30,9 +30,11 @@ jobs:
           npm run start > app.log 2>&1 &
           for i in $(seq 60); do curl -fs http://localhost:3000/ > /dev/null && exit 0; sleep 2; done
           cat app.log; exit 1
+      # remedia11y must be a devDependency of the project (npm install -D remedia11y):
+      # --no-install never downloads a package by that name at run time.
       - name: Fix and verify
-        run: npx remedia11y fix http://localhost:3000/
+        run: npx --no-install remedia11y fix http://localhost:3000/
       - name: Open pull requests
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: npx remedia11y pr --push
+        run: npx --no-install remedia11y pr --push
