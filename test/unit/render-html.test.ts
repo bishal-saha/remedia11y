@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { conformance, type ReportIssue, type Scope } from "../../src/compliance/conformance.ts";
-import { axeRules, coverage, customRules } from "../../src/compliance/coverage.ts";
+import { axeRules, customRules } from "../../src/compliance/coverage.ts";
 import {
   a,
   conformanceHtml,
@@ -17,7 +17,13 @@ const scope: Scope = {
   complete: true,
   pages: [{ url: "http://shop.test/", states: ["default"] }],
   tool: "remedia11y 0.1.0",
-  axe: "4.14.1",
+  coverage: {
+    axe: "4.14.1",
+    ran: [...axeRules(), ...customRules()].map((r) => r.id),
+    applicable: [...axeRules(), ...customRules()].map((r) => r.id),
+    needsReview: {},
+  },
+  notRechecked: 0,
 };
 const evil: ReportIssue = {
   fingerprint: "fp",
@@ -36,7 +42,6 @@ const evil: ReportIssue = {
   firstSeen: "2026-12-01T00:00:00Z",
   prUrl: "https://github.com/acme/shop/pull/4",
 };
-const tested = coverage([...axeRules(), ...customRules()]);
 
 describe("HTML reports", () => {
   it("escapes everything and links only http(s)", () => {
@@ -47,7 +52,7 @@ describe("HTML reports", () => {
     );
     const html =
       registerHtml({ scope, issues: [evil], notRechecked: 0 }) +
-      conformanceHtml(conformance("wcag22", [evil], tested, scope));
+      conformanceHtml(conformance("wcag22", [evil], scope));
     expect(html).not.toContain("<script>");
     expect(html).not.toContain("<img");
     expect(html).not.toContain("<b>");
@@ -56,7 +61,7 @@ describe("HTML reports", () => {
   });
 
   it("has the structure assistive technology needs", () => {
-    const html = conformanceHtml(conformance("en301549-v4", [evil], tested, scope));
+    const html = conformanceHtml(conformance("en301549-v4", [evil], scope));
     expect(html).toMatch(/^<!doctype html>\n<html lang="en">/);
     expect(html.match(/<h1>/g)).toHaveLength(1);
     expect(html).toContain('<a class="skip" href="#main">');

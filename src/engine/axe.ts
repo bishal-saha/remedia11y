@@ -26,6 +26,14 @@ export function axeOptions() {
   };
 }
 
+/** What axe did across a scan, beyond its violations (for the reports' coverage). */
+export interface AxeLog {
+  /** Rules that examined at least one element (passed, failed or could not decide). */
+  applicable: Set<string>;
+  /** Rule → elements axe could not decide ("needs review"). */
+  needsReview: Map<string, number>;
+}
+
 export interface PageContext {
   pageUrl: string;
   state: string;
@@ -63,7 +71,15 @@ export function normaliseAxe(results: AxeResults, ctx: PageContext): Finding[] {
  * Scan the page as it is right now (whatever state it is in).
  * The page must come from browser.newContext(): AxeBuilder opens a helper page in that context.
  */
-export async function runAxe(page: Page, ctx: PageContext): Promise<Finding[]> {
+export async function runAxe(page: Page, ctx: PageContext, log?: AxeLog): Promise<Finding[]> {
   const results = await new AxeBuilder({ page }).options(axeOptions()).analyze();
+  if (log !== undefined) {
+    for (const rule of [...results.passes, ...results.violations, ...results.incomplete]) {
+      log.applicable.add(rule.id);
+    }
+    for (const rule of results.incomplete) {
+      log.needsReview.set(rule.id, (log.needsReview.get(rule.id) ?? 0) + rule.nodes.length);
+    }
+  }
   return normaliseAxe(results, ctx);
 }

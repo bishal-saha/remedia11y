@@ -6,8 +6,9 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { type Browser, chromium, type Page } from "playwright";
 import { checkReflow, REFLOW_VIEWPORT, runCustomChecks } from "../checks/index.ts";
+import { AXE_VERSION, axeRules } from "../compliance/coverage.ts";
 import type { Journey, ScanConfig } from "../config.ts";
-import { type PageContext, runAxe } from "../engine/axe.ts";
+import { type AxeLog, type PageContext, runAxe } from "../engine/axe.ts";
 import { normaliseSelector } from "../group.ts";
 import { type MappingContext, mappingContext, mapSources } from "../mapper/index.ts";
 import type { Finding } from "../model.ts";
@@ -37,6 +38,19 @@ export interface ScanResult {
   limitHit: boolean;
   /** No page or state errors and no limit hit: only then may the register mark issues as gone. */
   complete: boolean;
+  /** Which checks really ran: what reports may say was tested (absent in results from before 0.1 phase 7). */
+  coverage?: ScanCoverage;
+}
+
+export interface ScanCoverage {
+  /** axe-core version used. */
+  axe: string;
+  /** axe rules asked to run (when any page was scanned) and remedia11y checks that finished at least once. */
+  ran: string[];
+  /** Rules that examined at least one element: passed, failed or could not decide. */
+  applicable: string[];
+  /** axe rule → elements it could not decide ("needs review"). */
+  needsReview: Record<string, number>;
 }
 
 export interface CrawlOptions {
@@ -51,7 +65,13 @@ export async function crawl(config: ScanConfig, options: CrawlOptions = {}): Pro
   const log = options.log ?? (() => {});
   const browser = options.browser ?? (await chromium.launch());
   const mapping = mappingContext(config.source, startUrl);
-  const tabs: Tabs = { browser, config, ...(mapping === undefined ? {} : { mapping }) };
+  const tabs: Tabs = {
+    browser,
+    config,
+    axeLog: { applicable: new Set(), needsReview: new Map() },
+    customRan: new Set(),
+    ...(mapping === undefined ? {} : { mapping }),
+  };
   const startedAt = new Date().toISOString();
 
   const pages: PageRecord[] = [];
@@ -90,7 +110,16 @@ export async function crawl(config: ScanConfig, options: CrawlOptions = {}): Pro
   }
 
   const limitHit = queue.length > 0;
+  const scanned = pages.some((p) => p.status === "scanned");
+  const custom = [...tabs.customRan];
+  const coverage: ScanCoverage = {
+    axe: AXE_VERSION,
+    ran: [...(scanned ? axeRules().map((r) => r.id) : []), ...custom].sort(),
+    applicable: [...tabs.axeLog.applicable, ...custom].sort(),
+    needsReview: Object.fromEntries([...tabs.axeLog.needsReview].sort()),
+  };
   return {
+    coverage,
     startUrl,
     startedAt,
     finishedAt: new Date().toISOString(),
@@ -111,6 +140,9 @@ interface PageScan {
 interface Tabs {
   browser: Browser;
   config: ScanConfig;
+  /** Filled while scanning: what really ran. */
+  axeLog: AxeLog;
+  customRan: Set<string>;
   /** Source mapping beyond the loader's attribute (config.source.root / .static). */
   mapping?: MappingContext;
 }
@@ -316,6 +348,7 @@ async function scanReflow(tabs: Tabs, record: PageRecord, startUrl: string): Pro
         await checkReflow(page, { pageUrl: record.url, state: REFLOW_STATE }),
         tabs.mapping,
       );
+      tabs.customRan.add("r11y-reflow");
     },
     REFLOW_VIEWPORT,
   );
@@ -342,6 +375,12 @@ async function customChecks(
     });
     if (result.unfinished !== undefined)
       record.stateErrors.push(`${ctx.state}: ${result.unfinished}`);
+    else {
+      // A finished walk tested the state with every check that is switched on.
+      if (config.checks.keyboard) tabs.customRan.add("r11y-keyboard").add("r11y-no-keyboard-trap");
+      if (config.checks.focusVisible) tabs.customRan.add("r11y-focus-visible");
+      if (config.checks.focusNotObscured) tabs.customRan.add("r11y-focus-not-obscured");
+    }
     return await mapSources(
       page,
       result.findings.filter((f) => !inDevOverlay(f)),
@@ -355,6 +394,6 @@ async function customChecks(
 
 /** axe on the page as it is now, each finding mapped to source while its element still exists. */
 async function axe(page: Page, ctx: PageContext, tabs: Tabs): Promise<Finding[]> {
-  const found = (await runAxe(page, ctx)).filter((f) => !inDevOverlay(f));
+  const found = (await runAxe(page, ctx, tabs.axeLog)).filter((f) => !inDevOverlay(f));
   return mapSources(page, found, tabs.mapping);
 }

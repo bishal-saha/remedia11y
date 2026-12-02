@@ -139,7 +139,13 @@ export function parseBaseline(text: string, file = "baseline"): Baseline {
  * checks failed or did not finish (the keyboard walk hit its limit) says nothing about whether
  * the issue is fixed.
  */
-export function wasChecked(entry: BaselineEntry, pages: readonly PageRecord[]): boolean {
+export function wasChecked(
+  entry: BaselineEntry,
+  pages: readonly PageRecord[],
+  /** Rules and checks that ran in this scan (when recorded): an entry whose rule did not run was not looked for. */
+  ran?: ReadonlySet<string>,
+): boolean {
+  if (ran !== undefined && !ran.has(entry.ruleId)) return false;
   const scanned = new Map<string, PageRecord>();
   for (const page of pages) if (page.status === "scanned") scanned.set(pathOf(page.url), page);
   return entry.places.some((place) => {
@@ -152,7 +158,7 @@ export function wasChecked(entry: BaselineEntry, pages: readonly PageRecord[]): 
 export function compareBaseline(
   baseline: Baseline,
   issues: readonly Issue[],
-  scan: Pick<ScanResult, "pages">,
+  scan: Pick<ScanResult, "pages" | "coverage">,
 ): Comparison {
   const unclaimed = new Set(baseline.entries);
   const known: Comparison["known"] = [];
@@ -181,11 +187,14 @@ export function compareBaseline(
       known.push({ issue, entry });
     }
   }
+  // A rule that no longer runs (a check switched off, a best-practice rule from before axe was
+  // limited to WCAG tags) cannot make its entries stale.
+  const ran = scan.coverage === undefined ? undefined : new Set(scan.coverage.ran);
   const stale: BaselineEntry[] = [];
   const notChecked: BaselineEntry[] = [];
   for (const entry of baseline.entries) {
     if (!unclaimed.has(entry)) continue;
-    (wasChecked(entry, scan.pages) ? stale : notChecked).push(entry);
+    (wasChecked(entry, scan.pages, ran) ? stale : notChecked).push(entry);
   }
   return { new: fresh, known, stale, notChecked };
 }

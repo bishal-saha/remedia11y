@@ -8,7 +8,6 @@ import { VERSION } from "../index.ts";
 import { formatLocation, type SourceMapping } from "../model.ts";
 import type { Register } from "../register.ts";
 import type { ReportIssue, Scope } from "./conformance.ts";
-import { AXE_VERSION } from "./coverage.ts";
 
 export class ReportError extends Error {
   override name = "ReportError";
@@ -82,15 +81,16 @@ export function reportData(register: Register, site?: string): ReportData {
     firstSeen: dates.get(row.firstSeenScan) ?? "",
     prUrl: row.prUrl,
   }));
+  const notRechecked = rows.filter((r) => r.lastSeenScan !== chosen.scanId).length;
   return {
     scope: {
       ...scan,
       site: chosen.site,
       scanId: chosen.scanId,
       tool: `remedia11y ${VERSION}`,
-      axe: AXE_VERSION,
+      notRechecked,
     },
     issues,
-    notRechecked: rows.filter((r) => r.lastSeenScan !== chosen.scanId).length,
+    notRechecked,
   };
 }

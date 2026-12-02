@@ -196,6 +196,27 @@ describe("compareBaseline", () => {
     expect(compareBaseline(keyboard, [], { pages: menuFailed }).stale).toHaveLength(1);
   });
 
+  it("an entry whose rule did not run is not checked, not stale (review #4)", () => {
+    const old = createBaseline(
+      groupFindings([
+        finding("", { ruleId: "region", target: ["main"], ancestry: ["html > body > main"] }),
+      ]),
+      SITE,
+      "t",
+    );
+    const coverage = {
+      axe: "4.14.1",
+      ran: ["image-alt"],
+      applicable: ["image-alt"],
+      needsReview: {},
+    };
+    const result = compareBaseline(old, [], { pages: pages(SITE, ""), coverage });
+    expect(result.stale).toEqual([]);
+    expect(result.notChecked).toHaveLength(1);
+    // Without a coverage record (older results), pages decide as before.
+    expect(compareBaseline(old, [], { pages: pages(SITE, "") }).stale).toHaveLength(1);
+  });
+
   it("a line that moved in the same file is still known; another file is new", () => {
     const moved = groupFindings([finding("", at("app/page.tsx", 15)), finding("about", CONTRAST)]);
     const result = compareBaseline(baseline, moved, { pages: pages(SITE, "", "about") });

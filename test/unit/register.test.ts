@@ -191,12 +191,12 @@ describe("CSV export", () => {
     record(register, scan([""], [finding("")]));
     const [header, row, end] = register.exportCsv().split("\n");
     expect(header).toBe(
-      "fingerprint,status,rule,impact,wcag_criteria,wcag_level,en_301_549,pages,occurrences," +
+      "fingerprint,status,rule,impact,wcag_criteria,wcag_level,en_301_549_v4,en_301_549_v3,pages,occurrences," +
         "example_page,example_target,first_seen_scan,last_seen_scan,help_url," +
         "source,source_confidence,source_method,call_sites,pr_url",
     );
     expect(row).toMatch(
-      /^[0-9a-f]{16},open,image-alt,critical,1\.1\.1,A,9\.1\.1\.1,1,1,http:\/\/shop\.test\/,\.hero,1,1,https:/,
+      /^[0-9a-f]{16},open,image-alt,critical,1\.1\.1,A,9\.1\.1\.1,9\.1\.1\.1,1,1,http:\/\/shop\.test\/,\.hero,1,1,https:/,
     );
     expect(row?.endsWith(",,,,,")).toBe(true); // not mapped, no PR
     expect(end).toBe("");
@@ -315,7 +315,7 @@ describe("source locations and moving lines (schema 2)", () => {
     expect(upgraded.listIssues()[0]?.source?.host?.line).toBe(8);
     upgraded.close();
     const db = new DatabaseSync(path);
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 3 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 4 });
     db.close();
     // Schema 3: the pull request URL, set by fingerprint.
     const again = new Register(path);

@@ -212,7 +212,12 @@ remedia11y ci --start "npm run start" http://localhost:3000/         # in CI
 - `ci` fails (exit 1) on **new issues** and on **stale baseline entries**: an issue in the
   baseline that is gone although its page was scanned. Remove those with
   `remedia11y ci --update-baseline` (and commit the file), so a fixed problem cannot come back
-  unnoticed. Entries whose pages were not reached this time are "not checked", never stale.
+  unnoticed. Entries whose pages were not reached this time, whose state failed, or whose rule did
+  not run in this scan are "not checked", never stale.
+- **Upgrading from an earlier build:** until phase 7, a bug let axe run its best-practice rules
+  too (`region`, `landmark-*`, `heading-order`…). They no longer run, so such entries in an older
+  baseline show as "not checked"; `ci --update-baseline` keeps them, delete them by hand if you
+  like.
 - Pages are stored as paths, so the baseline works when CI serves the app on another port.
   Entries match by fingerprint, or by rule and markup in the same file when the line moved.
 - `--start` runs the app in its own process group and stops exactly that group afterwards (also
@@ -262,8 +267,14 @@ remedia11y report --standard en301549-v4 --format html --out docs/a11y
   | Automated result | Meaning |
   |---|---|
   | Fails (automated) | open issues map to it; a person decides "does not support" or "partially supports" |
-  | No failures found by automated checks | rules that test part of it ran and found nothing; manual review required |
-  | Not tested by automation | no rule exists; manual review required |
+  | Needs review | axe examined elements for it but could not decide (text over an image…) |
+  | Nothing flagged by automated checks | rules for it ran in this scan, examined elements, and flagged nothing; manual review required |
+  | Not tested by automation | no rule exists, none ran, or the ones that ran found nothing to examine; manual review required |
+
+  What ran is **recorded with each scan** (rules that examined at least one element, checks that
+  finished, axe's "needs review" counts, the axe version), so a report never credits a check that
+  was switched off, failed, or found nothing to look at. Scans from before this record existed
+  show failures only.
 
   remedia11y never marks a criterion as supported, passed or compliant. On the Kestrel demo, 25
   of WCAG 2.2's 55 A/AA criteria have any automated rule at all; the other 30 are manual by nature.

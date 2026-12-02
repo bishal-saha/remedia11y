@@ -6,6 +6,7 @@
 import { cell, cellCode, link, text } from "../ci/markdown.ts";
 import {
   type ConformanceReport,
+  coveredWording,
   NOT_A_CLAIM,
   OTHER_EN_CLAUSES,
   RESULT_LABEL,
@@ -35,13 +36,22 @@ const byImpact = (a: ReportIssue, b: ReportIssue) =>
   a.ruleId.localeCompare(b.ruleId);
 
 export function scopeLines(scope: Scope): string[] {
-  const states = scope.pages.reduce((n, p) => n + p.states.length, 0);
   const lines = [
     `- Site: ${cellCode(scope.site)}`,
-    `- Scan: #${scope.scanId}, ${scope.startedAt} to ${scope.finishedAt}`,
-    `- Covered: ${plural(scope.pages.length, "page")} in ${plural(states, "state")} (default view, opened menus and dialogs, scripted journeys, 320 px reflow)`,
-    `- Tools: ${scope.tool}, axe-core ${scope.axe}`,
+    `- Scan ${scope.scanId}, ${scope.startedAt} to ${scope.finishedAt}`,
+    `- Covered: ${coveredWording(scope)}`,
+    `- Tools: ${scope.tool} (report), axe-core ${scope.coverage?.axe ?? "version not recorded"} (scan)`,
   ];
+  if (scope.notRechecked > 0) {
+    lines.push(
+      `- Not re-checked: ${plural(scope.notRechecked, "open issue")} from earlier scans whose page or state this scan did not reach; they are included as open.`,
+    );
+  }
+  if (scope.coverage === null) {
+    lines.push(
+      "- This scan did not record which checks ran (older remedia11y): only failures can be shown.",
+    );
+  }
   if (!scope.complete) {
     lines.unshift(
       "> [!WARNING]",
@@ -139,7 +149,7 @@ export function renderConformanceMd(report: ConformanceReport): string {
     "",
     "## Summary",
     "",
-    `${report.rows.length} criteria: ${counts.fails} with failures found by automated checks, ${counts["no-failures-found"]} tested by automation without failures (manual review still required), ${counts["not-tested"]} not tested by automation (manual review required).`,
+    `${report.rows.length} criteria: ${counts.fails} with failures found by automated checks, ${counts["needs-review"]} where automation could not decide for some elements, ${counts["no-failures-found"]} where the rules that ran flagged nothing (manual review still required), ${counts["not-tested"]} not tested by automation (manual review required).`,
     "",
     "## Criteria",
     "",

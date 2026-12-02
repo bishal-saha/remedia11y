@@ -57,7 +57,7 @@ describe("phase 7 acceptance: compliance outputs for Kestrel", () => {
     }
     expect(report.out).toContain("27 open issues.");
     expect(report.out).toMatch(
-      /WCAG 2\.2: \d+ failing, \d+ tested without failures, 30 not tested/,
+      /WCAG 2\.2: \d+ failing, \d+ need review, \d+ with nothing flagged, \d+ not tested/,
     );
   }, 180_000);
 
@@ -75,6 +75,15 @@ describe("phase 7 acceptance: compliance outputs for Kestrel", () => {
           r.conclusion === null && r.manualReview,
       ),
     ).toBe(true);
+
+    // What ran was recorded by the scan itself.
+    expect(v4.scope.coverage.axe).toMatch(/^4\.14\./);
+    expect(v4.scope.coverage.applicable).toEqual(
+      expect.arrayContaining(["image-alt", "r11y-reflow", "r11y-keyboard"]),
+    );
+    expect(v4.scope.coverage.ran).not.toContain("region");
+    // No video on the shop: the caption rule found nothing to examine, so 1.2.2 is not tested.
+    expect(row("1.2.2").result).toBe("not-tested");
 
     const v3 = JSON.parse(read("conformance-en301549-v3.json"));
     expect(v3.rows).toHaveLength(50);

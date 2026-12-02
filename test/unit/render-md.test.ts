@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { conformance, type ReportIssue, type Scope } from "../../src/compliance/conformance.ts";
-import { axeRules, coverage, customRules } from "../../src/compliance/coverage.ts";
+import { axeRules, customRules } from "../../src/compliance/coverage.ts";
 import {
   conformanceJson,
   registerJson,
@@ -16,7 +16,13 @@ const scope: Scope = {
   complete: true,
   pages: [{ url: "http://shop.test/", states: ["default", "toggle: Menu"] }],
   tool: "remedia11y 0.1.0",
-  axe: "4.14.1",
+  coverage: {
+    axe: "4.14.1",
+    ran: [...axeRules(), ...customRules()].map((r) => r.id),
+    applicable: [...axeRules(), ...customRules()].map((r) => r.id),
+    needsReview: {},
+  },
+  notRechecked: 0,
 };
 
 const issue = (
@@ -42,7 +48,6 @@ const issue = (
   ...extra,
 });
 
-const tested = coverage([...axeRules(), ...customRules()]);
 const issues = [
   issue("color-contrast", ["1.4.3"]),
   issue("target-size", ["2.5.8"], { impact: "minor" }),
@@ -92,7 +97,7 @@ describe("register report (Markdown + JSON)", () => {
 
 describe("conformance skeleton (Markdown + JSON)", () => {
   it("EN 301 549 V4.1.1: clauses, results, an empty conclusion column, void and other clauses", () => {
-    const md = renderConformanceMd(conformance("en301549-v4", issues, tested, scope));
+    const md = renderConformanceMd(conformance("en301549-v4", issues, scope));
     expect(md).toContain("# Conformance report skeleton: EN 301 549 V4.1.1, clause 9 (web)");
     expect(md).toContain("not a conformance claim");
     expect(md).toContain(
@@ -110,16 +115,16 @@ describe("conformance skeleton (Markdown + JSON)", () => {
   });
 
   it("WCAG 2.2: no clause column; V3.2.1 lists target size as outside the standard", () => {
-    const wcag = renderConformanceMd(conformance("wcag22", issues, tested, scope));
+    const wcag = renderConformanceMd(conformance("wcag22", issues, scope));
     expect(wcag).toContain("| Criterion | Level | Automated result |");
     expect(wcag).not.toContain("Void clauses");
-    const v3 = renderConformanceMd(conformance("en301549-v3", issues, tested, scope));
+    const v3 = renderConformanceMd(conformance("en301549-v3", issues, scope));
     expect(v3).toContain("## Issues outside this standard");
     expect(v3).toMatch(/\[target-size\]/);
   });
 
   it("JSON carries every row with a null conclusion", () => {
-    const json = JSON.parse(conformanceJson(conformance("wcag22", issues, tested, scope)));
+    const json = JSON.parse(conformanceJson(conformance("wcag22", issues, scope)));
     expect(json.kind).toBe("remedia11y-conformance-skeleton");
     expect(json.rows).toHaveLength(55);
     expect(

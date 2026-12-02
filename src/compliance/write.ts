@@ -5,10 +5,8 @@
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { ChecksConfig } from "../config.ts";
 import type { Register } from "../register.ts";
-import { conformance } from "./conformance.ts";
-import { axeRules, coverage, customRules } from "./coverage.ts";
+import { conformance, type Result } from "./conformance.ts";
 import { reportData } from "./data.ts";
 import { conformanceHtml, indexHtml, registerHtml } from "./render-html.ts";
 import {
@@ -28,15 +26,16 @@ export interface ReportOptions {
   site?: string;
   standards?: readonly StandardId[];
   formats?: readonly Format[];
-  checks?: Partial<ChecksConfig>;
 }
 
 export interface WrittenReport {
   site: string;
   files: string[];
   complete: boolean;
-  /** Per standard: how many criteria fail / were tested without failures / were not tested. */
-  summary: { standard: StandardId; fails: number; noFailures: number; notTested: number }[];
+  /** Per standard: how many criteria fail / need review / had nothing flagged / were not tested. */
+  summary: { standard: StandardId; counts: Record<Result, number> }[];
+  /** The scan recorded what it ran (false for scans made before that existed). */
+  coverageRecorded: boolean;
   openIssues: number;
 }
 
@@ -44,7 +43,6 @@ export function writeReports(register: Register, options: ReportOptions): Writte
   const data = reportData(register, options.site);
   const formats = options.formats ?? FORMATS;
   const standards = options.standards ?? ALL_STANDARDS;
-  const tested = coverage([...axeRules(), ...customRules(options.checks)]);
   mkdirSync(options.outDir, { recursive: true });
   const files: string[] = [];
   const write = (name: string, content: string) => {
@@ -62,7 +60,7 @@ export function writeReports(register: Register, options: ReportOptions): Writte
 
   const summary: WrittenReport["summary"] = [];
   for (const id of standards) {
-    const report = conformance(id, data.issues, tested, data.scope);
+    const report = conformance(id, data.issues, data.scope);
     const name = `conformance-${id}`;
     if (formats.includes("md")) write(`${name}.md`, renderConformanceMd(report));
     if (formats.includes("html")) {
@@ -73,15 +71,11 @@ export function writeReports(register: Register, options: ReportOptions): Writte
       });
     }
     if (formats.includes("json")) write(`${name}.json`, conformanceJson(report));
-    summary.push({
-      standard: id,
-      fails: report.counts.fails,
-      noFailures: report.counts["no-failures-found"],
-      notTested: report.counts["not-tested"],
-    });
+    summary.push({ standard: id, counts: report.counts });
   }
   if (formats.includes("html")) write("index.html", indexHtml(data.scope, documents));
   return {
+    coverageRecorded: data.scope.coverage !== null,
     site: data.scope.site,
     files,
     complete: data.scope.complete,

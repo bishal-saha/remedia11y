@@ -11,6 +11,7 @@
  */
 import {
   type ConformanceReport,
+  coveredWording,
   NOT_A_CLAIM,
   OTHER_EN_CLAUSES,
   RESULT_LABEL,
@@ -58,10 +59,11 @@ function pathOf(url: string): string {
 const STYLE = `
 :root{color-scheme:light dark;--bg:#ffffff;--fg:#1b1b1f;--muted:#4a4a55;--line:#c9c9d3;--head:#f1f1f5;
 --link:#1a4fb5;--focus:#1a4fb5;--note-bg:#fff6dc;--note-line:#8a6100;--fail:#a1121e;--fail-bg:#fde8ea;
---none:#205f2e;--none-bg:#e6f4e9;--manual:#3d3d4a;--manual-bg:#ececf2}
+--none:#1f3f6e;--none-bg:#e6edf7;--manual:#3d3d4a;--manual-bg:#ececf2;--review:#6b4400;--review-bg:#fdf0d5}
 @media (prefers-color-scheme:dark){:root{--bg:#141418;--fg:#ececf1;--muted:#b9b9c6;--line:#4a4a57;
 --head:#22222a;--link:#9cc1ff;--focus:#9cc1ff;--note-bg:#2e2610;--note-line:#e2b84a;--fail:#ffb3ba;
---fail-bg:#3b1519;--none:#a8e3b4;--none-bg:#15301c;--manual:#dcdce6;--manual-bg:#2a2a33}}
+--fail-bg:#3b1519;--none:#c3d6f5;--none-bg:#1c2638;--manual:#dcdce6;--manual-bg:#2a2a33;--review:#f5d48c;
+--review-bg:#3a2c0c}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 a{color:var(--link)}
@@ -83,9 +85,12 @@ code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:
 .status.fails{color:var(--fail);background:var(--fail-bg)}
 .status.no-failures-found{color:var(--none);background:var(--none-bg)}
 .status.not-tested{color:var(--manual);background:var(--manual-bg)}
+.status.needs-review{color:var(--review);background:var(--review-bg)}
 .muted{color:var(--muted)}
 ul{padding-left:1.25rem}
-@media print{.skip{display:none}.scroll{overflow:visible;border:0}table{min-width:0;font-size:10pt}
+@media print{:root{--bg:#fff;--fg:#000;--muted:#333;--line:#999;--head:#eee;--link:#000;--note-bg:#fff;
+--fail:#000;--fail-bg:#fff;--none:#000;--none-bg:#fff;--manual:#000;--manual-bg:#fff;--review:#000;--review-bg:#fff}
+.status{border:1px solid #000}.skip{display:none}.scroll{overflow:visible;border:0}table{min-width:0;font-size:10pt}
 a{color:inherit}a[href]::after{content:" (" attr(href) ")";font-size:8pt}}
 `;
 
@@ -120,7 +125,6 @@ function noteBox(lines: readonly string[]): string {
 }
 
 function scopeHtml(scope: Scope): string {
-  const states = scope.pages.reduce((n, p) => n + p.states.length, 0);
   const warning = scope.complete
     ? ""
     : `<div class="note" role="note"><p><strong>The scan was incomplete:</strong> some pages or states failed or a limit was hit. Issues there are missing from this document.</p></div>`;
@@ -128,9 +132,11 @@ function scopeHtml(scope: Scope): string {
 ${warning}
 <ul>
 <li>Site: ${code(scope.site)}</li>
-<li>Scan #${scope.scanId}, ${esc(scope.startedAt)} to ${esc(scope.finishedAt)}</li>
-<li>Covered: ${plural(scope.pages.length, "page")} in ${plural(states, "state")} (default view, opened menus and dialogs, scripted journeys, 320 px reflow)</li>
-<li>Tools: ${esc(scope.tool)}, axe-core ${esc(scope.axe)}</li>
+<li>Scan ${scope.scanId}, ${esc(scope.startedAt)} to ${esc(scope.finishedAt)}</li>
+<li>Covered: ${esc(coveredWording(scope))}</li>
+${scope.notRechecked > 0 ? `<li>Not re-checked: ${plural(scope.notRechecked, "open issue")} from earlier scans whose page or state this scan did not reach; they are included as open.</li>` : ""}
+${scope.coverage === null ? "<li>This scan did not record which checks ran (older remedia11y): only failures can be shown.</li>" : ""}
+<li>Tools: ${esc(scope.tool)} (report), axe-core ${esc(scope.coverage?.axe ?? "version not recorded")} (scan)</li>
 </ul>
 <details><summary>Pages and states scanned</summary>
 <ul>${scope.pages.map((p) => `<li>${code(pathOf(p.url))}: ${p.states.map(code).join(", ")}</li>`).join("")}</ul>
@@ -170,7 +176,8 @@ export function registerHtml(data: ReportData): string {
   const rows = [...issues].sort(byImpact).map(
     (i) => `<tr>
 <td>${esc(i.impact ?? "-")}</td>
-<th scope="row">${a(i.ruleId, i.helpUrl)}<br><span class="muted">${esc(i.help)}</span></th>
+<th scope="row">${a(i.ruleId, i.helpUrl)}</th>
+<td>${esc(i.help)}</td>
 <td>${esc(i.bestPractice ? "best practice" : i.criteria.join(", "))}</td>
 <td>${clauses(i, "en301549-v4")}</td>
 <td>${clauses(i, "en301549-v3")}</td>
@@ -200,6 +207,7 @@ ${
         [
           "Impact",
           "Rule",
+          "Problem",
           "WCAG",
           "EN 301 549 V4.1.1",
           "EN 301 549 V3.2.1",
@@ -218,6 +226,7 @@ ${
 
 const STATUS_CLASS: Record<Result, string> = {
   fails: "fails",
+  "needs-review": "needs-review",
   "no-failures-found": "no-failures-found",
   "not-tested": "not-tested",
 };
@@ -263,7 +272,8 @@ ${scopeHtml(report.scope)}
 <h2 id="summary">Summary</h2>
 <ul>
 <li>${criteria(counts.fails)} with failures found by automated checks</li>
-<li>${criteria(counts["no-failures-found"])} tested by automation without failures (manual review still required)</li>
+<li>${criteria(counts["needs-review"])} where automation could not decide for some elements</li>
+<li>${criteria(counts["no-failures-found"])} where the rules that ran flagged nothing (manual review still required)</li>
 <li>${criteria(counts["not-tested"])} not tested by automation (manual review required)</li>
 </ul>
 <h2 id="criteria">Criteria</h2>

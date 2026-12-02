@@ -15,7 +15,8 @@
  * its identity over instead of reporting "gone" plus "new".
  */
 import { DatabaseSync } from "node:sqlite";
-import type { ScanResult } from "./crawl/crawler.ts";
+import { clauseFor, type StandardId } from "./compliance/standards.ts";
+import type { ScanCoverage, ScanResult } from "./crawl/crawler.ts";
 import { fixLocation, type Issue } from "./group.ts";
 import { formatLocation, type Impact, type SourceMapping, type WcagInfo } from "./model.ts";
 
@@ -51,7 +52,7 @@ export interface ScanSummary {
   gone: number;
 }
 
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 
 const SCHEMA = `
 CREATE TABLE scans (
@@ -62,7 +63,9 @@ CREATE TABLE scans (
   finished_at TEXT NOT NULL,
   complete INTEGER NOT NULL,
   pages INTEGER NOT NULL,
-  findings INTEGER NOT NULL
+  findings INTEGER NOT NULL,
+  -- what ran (rules, checks, axe version, needs-review counts) as JSON; NULL before schema 4
+  coverage TEXT
 );
 CREATE TABLE scanned_states (
   scan_id INTEGER NOT NULL REFERENCES scans(id),
@@ -151,6 +154,10 @@ export class Register {
         // 2 → 3 (phase 6): the pull request opened for an issue.
         this.#db.exec("ALTER TABLE issues ADD COLUMN pr_url TEXT;");
       }
+      if (version < 4) {
+        // 3 → 4 (phase 7): what each scan really ran. Older scans keep NULL: "not recorded".
+        this.#db.exec("ALTER TABLE scans ADD COLUMN coverage TEXT;");
+      }
       this.#db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
       this.#db.exec("COMMIT");
     } catch (error) {
@@ -178,8 +185,9 @@ export class Register {
     try {
       const scan = db
         .prepare(
-          `INSERT INTO scans (site, start_url, started_at, finished_at, complete, pages, findings)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO scans (site, start_url, started_at, finished_at, complete, pages, findings,
+                              coverage)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           site,
@@ -189,6 +197,7 @@ export class Register {
           result.complete ? 1 : 0,
           result.pages.length,
           result.findings.length,
+          result.coverage === undefined ? null : JSON.stringify(result.coverage),
         );
       const scanId = Number(scan.lastInsertRowid);
 
@@ -340,6 +349,8 @@ export class Register {
     finishedAt: string;
     complete: boolean;
     pages: { url: string; states: string[] }[];
+    /** What the scan really ran; null for scans recorded before schema 4. */
+    coverage: ScanCoverage | null;
   } | null {
     const scan = this.#db.prepare("SELECT * FROM scans WHERE id = ?").get(scanId) as
       | Record<string, unknown>
@@ -354,6 +365,7 @@ export class Register {
     for (const row of states)
       pages.set(row.page_url, [...(pages.get(row.page_url) ?? []), row.state]);
     return {
+      coverage: scan.coverage == null ? null : (JSON.parse(String(scan.coverage)) as ScanCoverage),
       site: String(scan.site),
       startedAt: String(scan.started_at),
       finishedAt: String(scan.finished_at),
@@ -423,7 +435,8 @@ export class Register {
       "impact",
       "wcag_criteria",
       "wcag_level",
-      "en_301_549",
+      "en_301_549_v4",
+      "en_301_549_v3",
       "pages",
       "occurrences",
       "example_page",
@@ -445,7 +458,9 @@ export class Register {
         i.impact ?? "",
         i.wcag.criteria.join(" "),
         i.wcag.level ?? (i.wcag.bestPractice ? "best-practice" : ""),
-        i.wcag.en301549.join(" "),
+        // From remedia11y's checked mapping, per edition (not axe's EN tags, which name no edition).
+        enClauses(i.wcag, "en301549-v4"),
+        enClauses(i.wcag, "en301549-v3"),
         i.pages,
         i.occurrences,
         i.examplePage,
@@ -492,6 +507,14 @@ function nearest<T extends { source: string | null }>(
     }
   }
   return best;
+}
+
+function enClauses(wcag: WcagInfo, id: StandardId): string {
+  if (wcag.bestPractice) return "";
+  return wcag.criteria
+    .map((c) => clauseFor(c, id))
+    .filter((c): c is string => c !== null)
+    .join(" ");
 }
 
 /** Quote a CSV cell when needed, and defuse spreadsheet formulas (=, +, -, @ at the start). */

@@ -313,7 +313,6 @@ interface ReportCliOptions {
   standard?: string[];
   format?: string[];
   out: string;
-  config?: string;
 }
 
 async function reportCommand(options: ReportCliOptions): Promise<number> {
@@ -335,9 +334,6 @@ async function reportCommand(options: ReportCliOptions): Promise<number> {
     console.error(`unknown format ${badFormat.join(", ")}; use: ${FORMATS.join(", ")}`);
     return EXIT.error;
   }
-  // The config only tells which of remedia11y's own checks were switched off.
-  const configPath = options.config ?? (existsSync(DEFAULT_CONFIG) ? DEFAULT_CONFIG : undefined);
-  const checks = configPath === undefined ? undefined : loadConfig(configPath, {}).checks;
   const register = new Register(options.db);
   try {
     const written = writeReports(register, {
@@ -345,15 +341,19 @@ async function reportCommand(options: ReportCliOptions): Promise<number> {
       ...(options.site === undefined ? {} : { site: options.site }),
       standards: standards as import("./compliance/standards.ts").StandardId[],
       formats: formats as import("./compliance/write.ts").Format[],
-      ...(checks === undefined ? {} : { checks }),
     });
     const lines = [
       `Reports for ${written.site} in ${options.out}/: ${written.files.join(", ")}`,
       `${plural(written.openIssues, "open issue")}.`,
       ...written.summary.map(
         (s) =>
-          `${STANDARDS[s.standard].short}: ${s.fails} failing, ${s.noFailures} tested without failures, ${s.notTested} not tested; every criterion needs manual review.`,
+          `${STANDARDS[s.standard].short}: ${s.counts.fails} failing, ${s.counts["needs-review"]} need review, ${s.counts["no-failures-found"]} with nothing flagged, ${s.counts["not-tested"]} not tested; every criterion needs manual review.`,
       ),
+      ...(written.coverageRecorded
+        ? []
+        : [
+            "note: this scan was made before remedia11y recorded which checks ran; only failures are shown. Scan again for the full picture.",
+          ]),
       ...(written.complete
         ? []
         : ["warning: the latest scan was incomplete (stated in every document)."]),
@@ -488,10 +488,6 @@ export function buildProgram(setExit: (code: number) => void): Command {
     .option("--standard <ids...>", "wcag22, en301549-v4, en301549-v3 (default: all three)")
     .option("--format <formats...>", "md, html, json (default: all three)")
     .option("--out <dir>", "folder to write the documents to", "remedia11y-report")
-    .option(
-      "-c, --config <file>",
-      `config file, for the checks switched off (default: ${DEFAULT_CONFIG} if present)`,
-    )
     .action(async (options: ReportCliOptions) => {
       setExit(await reportCommand(options));
     });
