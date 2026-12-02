@@ -317,6 +317,66 @@ export class Register {
     }
   }
 
+  /** Every site in the register with its latest scan, newest first. */
+  sites(): { site: string; scanId: number; finishedAt: string }[] {
+    return (
+      this.#db
+        .prepare(
+          `SELECT site, MAX(id) AS scan_id, finished_at FROM scans GROUP BY site
+           ORDER BY scan_id DESC`,
+        )
+        .all() as Record<string, unknown>[]
+    ).map((r) => ({
+      site: String(r.site),
+      scanId: Number(r.scan_id),
+      finishedAt: String(r.finished_at),
+    }));
+  }
+
+  /** A scan's facts and the pages and states it covered. */
+  scanScope(scanId: number): {
+    site: string;
+    startedAt: string;
+    finishedAt: string;
+    complete: boolean;
+    pages: { url: string; states: string[] }[];
+  } | null {
+    const scan = this.#db.prepare("SELECT * FROM scans WHERE id = ?").get(scanId) as
+      | Record<string, unknown>
+      | undefined;
+    if (scan === undefined) return null;
+    const states = this.#db
+      .prepare(
+        "SELECT page_url, state FROM scanned_states WHERE scan_id = ? ORDER BY page_url, state",
+      )
+      .all(scanId) as { page_url: string; state: string }[];
+    const pages = new Map<string, string[]>();
+    for (const row of states)
+      pages.set(row.page_url, [...(pages.get(row.page_url) ?? []), row.state]);
+    return {
+      site: String(scan.site),
+      startedAt: String(scan.started_at),
+      finishedAt: String(scan.finished_at),
+      complete: Number(scan.complete) === 1,
+      pages: [...pages].map(([url, list]) => ({
+        url,
+        // "default" first, as scans list them.
+        states: list.sort((a, b) =>
+          a === "default" ? -1 : b === "default" ? 1 : a.localeCompare(b),
+        ),
+      })),
+    };
+  }
+
+  /** When each scan started, for "first seen" dates. */
+  scanDates(): Map<number, string> {
+    const rows = this.#db.prepare("SELECT id, started_at FROM scans").all() as {
+      id: number;
+      started_at: string;
+    }[];
+    return new Map(rows.map((r) => [Number(r.id), String(r.started_at)]));
+  }
+
   listIssues(filter: { status?: IssueStatus; site?: string } = {}): IssueRow[] {
     const rows = this.#db
       .prepare(
