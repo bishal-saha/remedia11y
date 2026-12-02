@@ -107,6 +107,7 @@ export const ScanConfigSchema = z.strictObject({
 });
 
 export type ScanConfig = z.infer<typeof ScanConfigSchema>;
+export type ChecksConfig = ScanConfig["checks"];
 export type JourneyStep = z.infer<typeof Step>;
 export type Journey = z.infer<typeof Journey>;
 

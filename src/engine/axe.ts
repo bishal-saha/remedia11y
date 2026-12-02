@@ -13,6 +13,19 @@ export const AXE_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22a", 
  */
 export const ENABLED_RULES = ["target-size"];
 
+/**
+ * axe's run options. runOnly is set here, not with AxeBuilder.withTags(): .options() replaces the
+ * whole options object, so withTags() followed by options() silently ran every rule, best-practice
+ * ones included (found in phase 7, when coverage was compared with a real run).
+ */
+export function axeOptions() {
+  return {
+    ancestry: true,
+    runOnly: { type: "tag" as const, values: AXE_TAGS },
+    rules: Object.fromEntries(ENABLED_RULES.map((id) => [id, { enabled: true }])),
+  };
+}
+
 export interface PageContext {
   pageUrl: string;
   state: string;
@@ -51,10 +64,6 @@ export function normaliseAxe(results: AxeResults, ctx: PageContext): Finding[] {
  * The page must come from browser.newContext(): AxeBuilder opens a helper page in that context.
  */
 export async function runAxe(page: Page, ctx: PageContext): Promise<Finding[]> {
-  const rules = Object.fromEntries(ENABLED_RULES.map((id) => [id, { enabled: true }]));
-  const results = await new AxeBuilder({ page })
-    .withTags(AXE_TAGS)
-    .options({ ancestry: true, rules })
-    .analyze();
+  const results = await new AxeBuilder({ page }).options(axeOptions()).analyze();
   return normaliseAxe(results, ctx);
 }
