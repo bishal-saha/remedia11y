@@ -3,12 +3,12 @@
 Finds accessibility (WCAG 2.2) issues in a running web app, traces each one to the source code that
 produced it, proposes a verified fix and opens a pull request. No overlays, no compliance claims.
 
-**Status:** phase 7 of 8. What works today: scanning, interactive states, axe plus five checks
+**Status:** 0.1.0, not yet on npm. What works today: scanning, interactive states, axe plus five checks
 of remedia11y's own, the issue register, mapping every finding to the source line that renders
 it, **verified fixes** for the mechanical rules, **drafted words** checked the same way, **one pull
 request per verified fix** with its evidence, and a **CI check** against a committed baseline (also
 as a GitHub Action), and **compliance outputs**: an issue register report and conformance report
-skeletons for WCAG 2.2 and EN 301 549. Published benchmarks come in phase 8.
+skeletons for WCAG 2.2 and EN 301 549. Benchmark results are not published yet (see below).
 
 ## What it does
 
